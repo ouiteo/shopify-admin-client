@@ -11,12 +11,13 @@ FieldT = str | Field | InlineFragment | Fragment
 FieldsT = Iterable[FieldT]
 
 
-def edges(name: str, fields: FieldsT, *, first: int | None = None, query: str | None = None) -> Field:
+def edges(name: str, fields: FieldsT, *, first: int | None = None, query: str | None = None, **others: Any) -> Field:
     """A nested connection, such as a product's ``variants``, read through ``edges`` and ``node``.
 
-    Outside bulk operations Shopify needs ``first``, and returns no more than that many.
+    Outside bulk operations Shopify needs ``first``, and returns no more than that many. Any other argument the
+    connection takes can be passed as well, such as ``keys`` for metafields, and is written as ``literal`` does.
     """
-    arguments = {"first": first, "query": query}
+    arguments = {"first": first, "query": query, **others}
     return Field(
         name=name,
         arguments=[Argument(name=key, value=literal(value)) for key, value in arguments.items() if value is not None],

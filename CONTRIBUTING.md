@@ -9,7 +9,7 @@ make deps     # install everything
 make lint     # format, and fix what can be fixed
 make check    # formatting, lint and strict types
 make test     # tests, which have to cover every line and branch
-make schema   # check every query against the schema Shopify publishes
+make schema   # check every query and input type against the schema Shopify publishes
 ```
 
 ## Testing against a store
@@ -24,7 +24,7 @@ The token needs read and write scopes for products, inventory, publications and 
 
 ## Adding a method
 
-Put its query in `queries.py`, built from fields, and `make schema` picks it up. Send mutations with `mutate`, and pass `idempotent=True` only if running it twice leaves the store as running it once would. Tests go through `FakeShopify` in `tests/conftest.py`, which answers over HTTP, so they cover what's really sent.
+Put its query in `queries.py`, built from fields, and `make schema` picks it up. Type what it takes in `types.py`, under the name Shopify gives the input, and that's checked too. Send mutations with `mutate`, and pass `idempotent=True` only if running it twice leaves the store as running it once would. Tests go through `FakeShopify` in `tests/conftest.py`, which answers over HTTP, so they cover what's really sent.
 
 ## What belongs here
 

@@ -5,7 +5,7 @@ import logging
 import math
 import re
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
 from contextlib import suppress
 from io import StringIO
 from types import TracebackType
@@ -26,7 +26,7 @@ from ._utils import (
     user_errors,
 )
 from .building import FieldsT, with_fields
-from .bulk import BulkOperation, BulkType, nest_rows
+from .bulk import BulkMutationResult, BulkOperation, BulkType, nest_rows, parse_bulk_mutation_results
 from .exceptions import (
     AccessDeniedError,
     BulkLimitError,
@@ -43,25 +43,34 @@ from .exceptions import (
     UserError,
 )
 from .types import (
-    CollectionInput,
+    CollectionCreateInput,
+    CollectionUpdateInput,
     CompareAndSetResult,
+    DeletedMetafield,
+    InventoryItemRow,
     JobResult,
+    MetafieldDefinitionInput,
     MetafieldDefinitionResult,
-    MetafieldIdentifier,
-    MetafieldInput,
+    MetafieldIdentifierInput,
     MetafieldOwnerType,
     MetafieldResult,
-    MetaobjectField,
+    MetafieldsSetInput,
+    MetaobjectFieldInput,
     MetaobjectResult,
     MoveInput,
+    ProductUpdateInput,
+    ProductVariantPositionInput,
+    ProductVariantsBulkInput,
+    ProductVariantsRow,
+    PublishableRow,
     RedirectRow,
     ShopifyEntityCounts,
     ShopifyqlResult,
     ShopifyWebhookTopic,
     StagedUpload,
     SubscriptionCreated,
+    TagsRow,
     UploadResource,
-    VariantPositionInput,
     WebhookSubscriptionInput,
     WebhookSubscriptionResult,
 )
@@ -449,7 +458,7 @@ class ShopifyClient:
     async def run_bulk_operation_mutation(
         self,
         mutation: Operation | str,
-        rows: Iterable[dict[str, Any]],
+        rows: Iterable[Mapping[str, Any]],
         *,
         key: str | None = None,
         wait: bool = True,
@@ -460,7 +469,7 @@ class ShopifyClient:
         The operation can complete although some rows were refused, so check its results::
 
             operation = await client.run_bulk_operation_mutation(mutation, rows)
-            results = parse_bulk_mutation_results([row async for row in client.bulk_results(operation)])
+            results = await client.bulk_mutation_results(operation)
 
         If the wait is cut short the operation carries on, as canceling it would leave the work half done.
 
@@ -574,6 +583,10 @@ class ShopifyClient:
         if unfinished.strip():
             yield _read_row(unfinished, operation)
 
+    async def bulk_mutation_results(self, operation: BulkOperation) -> list[BulkMutationResult]:
+        """What happened to each row of a bulk mutation. See ``BulkMutationResult``."""
+        return parse_bulk_mutation_results([row async for row in self.bulk_results(operation)])
+
     #########
     # Files #
     #########
@@ -642,7 +655,7 @@ class ShopifyClient:
         operation = queries.metafield_definitions(namespace=bool(namespace), key=bool(key))
         return cast(list[MetafieldDefinitionResult], [node async for node in self.paginate(operation, variables)])
 
-    async def create_metafield_definition(self, definition: dict[str, Any]) -> MetafieldDefinitionResult:
+    async def create_metafield_definition(self, definition: MetafieldDefinitionInput) -> MetafieldDefinitionResult:
         """Create a metafield definition from a ``MetafieldDefinitionInput``."""
         payload = await self.mutate(queries.metafield_definition_create(), {"definition": definition})
         return cast(MetafieldDefinitionResult, payload["createdDefinition"])
@@ -654,7 +667,7 @@ class ShopifyClient:
         variables = {"id": definition_id, "deleteAllAssociatedMetafields": delete_associated_metafields}
         await self.mutate(queries.metafield_definition_delete(), variables)
 
-    async def set_metafields(self, metafields: list[MetafieldInput]) -> list[MetafieldResult]:
+    async def set_metafields(self, metafields: list[MetafieldsSetInput]) -> list[MetafieldResult]:
         """Write metafields, 25 to a call. A refused call raises, and leaves the calls before it written."""
         # Once written, the digest no longer matches, so a repeat would be refused.
         repeatable = not any("compareDigest" in metafield for metafield in metafields)
@@ -664,7 +677,7 @@ class ShopifyClient:
             written.extend(payload["metafields"])
         return written
 
-    async def compare_and_set_metafields(self, metafields: list[MetafieldInput]) -> CompareAndSetResult:
+    async def compare_and_set_metafields(self, metafields: list[MetafieldsSetInput]) -> CompareAndSetResult:
         """Write up to 25 metafields if their ``compareDigest`` still matches.
 
         If one has changed none are written, and the ``userErrors`` returned have the code ``STALE_OBJECT``.
@@ -673,15 +686,15 @@ class ShopifyClient:
         response = await self.graphql(queries.metafields_set(), {"metafields": metafields})
         return cast(CompareAndSetResult, response["data"]["metafieldsSet"])
 
-    async def delete_metafields(self, metafields: list[MetafieldIdentifier]) -> list[MetafieldIdentifier]:
+    async def delete_metafields(self, metafields: list[MetafieldIdentifierInput]) -> list[DeletedMetafield]:
         """Delete metafields, and return those that were there to delete."""
-        deleted: list[MetafieldIdentifier] = []
+        deleted: list[DeletedMetafield] = []
         for batch in batches(metafields, INPUT_LIMIT):
             payload = await self.mutate(queries.metafields_delete(), {"metafields": batch}, idempotent=True)
             deleted.extend(metafield for metafield in payload["deletedMetafields"] if metafield is not None)
         return deleted
 
-    async def metafields_bulk_set(self, metafields: list[MetafieldInput], *, wait: bool = True) -> BulkOperation:
+    async def metafields_bulk_set(self, metafields: list[MetafieldsSetInput], *, wait: bool = True) -> BulkOperation:
         """Write metafields in a bulk operation, 25 to a row."""
         rows = [{"metafields": batch} for batch in batches(metafields, METAFIELDS_SET_LIMIT)]
         return await self.run_bulk_operation_mutation(queries.metafields_set(), rows, wait=wait)
@@ -690,7 +703,7 @@ class ShopifyClient:
     # Metaobjects #
     ###############
     async def upsert_metaobject(
-        self, metaobject_type: str, fields: list[MetaobjectField], *, existing_gid: str | None = None
+        self, metaobject_type: str, fields: list[MetaobjectFieldInput], *, existing_gid: str | None = None
     ) -> str:
         """Create a metaobject, or update the one given, and return its GID."""
         if existing_gid:
@@ -725,26 +738,28 @@ class ShopifyClient:
         """Remove tags from a product, order, customer, draft order or article."""
         await self.mutate(queries.tags_remove(), {"id": resource_id, "tags": tags}, idempotent=True)
 
-    async def tags_bulk_add(self, rows: list[dict[str, Any]], *, wait: bool = True) -> BulkOperation:
+    async def tags_bulk_add(self, rows: list[TagsRow], *, wait: bool = True) -> BulkOperation:
         """Add tags in a bulk operation. Each row is ``{"id": "gid://shopify/Product/1", "tags": ["sale"]}``."""
         return await self.run_bulk_operation_mutation(queries.tags_add(), rows, wait=wait)
 
-    async def tags_bulk_remove(self, rows: list[dict[str, Any]], *, wait: bool = True) -> BulkOperation:
+    async def tags_bulk_remove(self, rows: list[TagsRow], *, wait: bool = True) -> BulkOperation:
         """Remove tags in a bulk operation. Each row is ``{"id": "gid://shopify/Product/1", "tags": ["sale"]}``."""
         return await self.run_bulk_operation_mutation(queries.tags_remove(), rows, wait=wait)
 
-    async def products_bulk_update(self, rows: list[dict[str, Any]], *, wait: bool = True) -> BulkOperation:
+    async def products_bulk_update(self, rows: list[ProductUpdateInput], *, wait: bool = True) -> BulkOperation:
         """Update products in a bulk operation. Each row is a ``ProductUpdateInput``, with an ``id``."""
         return await self.run_bulk_operation_mutation(queries.product_update(), rows, key="product", wait=wait)
 
-    async def update_variant_prices(self, product_id: str, variants: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    async def update_variant_prices(
+        self, product_id: str, variants: list[ProductVariantsBulkInput]
+    ) -> list[dict[str, Any]]:
         """Update variants of one product. Each has an ``id``, with a ``price`` or ``compareAtPrice``."""
         variables = {"productId": product_id, "variants": variants}
         payload = await self.mutate(queries.product_variants_bulk_update(), variables, idempotent=True)
         return cast(list[dict[str, Any]], payload["productVariants"])
 
     async def product_variants_bulk_update(
-        self, rows: list[dict[str, Any]], *, wait: bool = True, allow_partial_updates: bool = False
+        self, rows: list[ProductVariantsRow], *, wait: bool = True, allow_partial_updates: bool = False
     ) -> BulkOperation:
         """Update the variants of many products in a bulk operation. Each row is one product::
 
@@ -753,10 +768,10 @@ class ShopifyClient:
         With ``allow_partial_updates``, a variant that can't be updated doesn't stop the rest of its product.
         Costs belong to the inventory item: see ``inventory_items_bulk_update``.
         """
-        rows = [{**row, "allowPartialUpdates": allow_partial_updates} for row in rows]
-        return await self.run_bulk_operation_mutation(queries.product_variants_bulk_update(), rows, wait=wait)
+        variables = [{**row, "allowPartialUpdates": allow_partial_updates} for row in rows]
+        return await self.run_bulk_operation_mutation(queries.product_variants_bulk_update(), variables, wait=wait)
 
-    async def reorder_product_variants(self, product_id: str, positions: list[VariantPositionInput]) -> None:
+    async def reorder_product_variants(self, product_id: str, positions: list[ProductVariantPositionInput]) -> None:
         """Reorder a product's variants. Positions start at 1.
 
         Send every variant: a partial list can leave one a position short of where you put it.
@@ -764,21 +779,21 @@ class ShopifyClient:
         variables = {"productId": product_id, "positions": positions}
         await self.mutate(queries.product_variants_bulk_reorder(), variables)
 
-    async def inventory_items_bulk_update(self, rows: list[dict[str, Any]], *, wait: bool = True) -> BulkOperation:
+    async def inventory_items_bulk_update(self, rows: list[InventoryItemRow], *, wait: bool = True) -> BulkOperation:
         """Update inventory items in a bulk operation.
 
         Each row is ``{"id": "gid://shopify/InventoryItem/1", "input": {"cost": "4.50"}}``.
         """
         return await self.run_bulk_operation_mutation(queries.inventory_item_update(), rows, wait=wait)
 
-    async def publishables_bulk_publish(self, rows: list[dict[str, Any]], *, wait: bool = True) -> BulkOperation:
+    async def publishables_bulk_publish(self, rows: list[PublishableRow], *, wait: bool = True) -> BulkOperation:
         """Publish products or collections in a bulk operation. Each row is one of them::
 
         {"id": "gid://shopify/Product/1", "input": [{"publicationId": "gid://shopify/Publication/1"}]}
         """
         return await self.run_bulk_operation_mutation(queries.publishable_publish(), rows, wait=wait)
 
-    async def publishables_bulk_unpublish(self, rows: list[dict[str, Any]], *, wait: bool = True) -> BulkOperation:
+    async def publishables_bulk_unpublish(self, rows: list[PublishableRow], *, wait: bool = True) -> BulkOperation:
         """Unpublish products or collections in a bulk operation, with rows as for publishing."""
         return await self.run_bulk_operation_mutation(queries.publishable_unpublish(), rows, wait=wait)
 
@@ -861,12 +876,12 @@ class ShopifyClient:
     ###############
     # Collections #
     ###############
-    async def create_manual_collection(self, collection: CollectionInput) -> dict[str, Any]:
+    async def create_manual_collection(self, collection: CollectionCreateInput) -> dict[str, Any]:
         """Create a collection with no products in it. ``title`` is required."""
         payload = await self.mutate(queries.collection_create(), {"collection": collection})
         return cast(dict[str, Any], payload["collection"])
 
-    async def update_collection(self, collection: CollectionInput) -> dict[str, Any]:
+    async def update_collection(self, collection: CollectionUpdateInput) -> dict[str, Any]:
         """Change the fields given of the collection with this ``id``."""
         payload = await self.mutate(queries.collection_update(), {"collection": collection}, idempotent=True)
         return cast(dict[str, Any], payload["collection"])

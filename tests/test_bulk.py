@@ -172,6 +172,14 @@ async def test_a_bulk_mutation_uploads_its_rows(shopify: FakeShopify, client: Sh
     assert shopify.sent[1][1]["stagedUploadPath"] == "tmp/1.jsonl"
 
 
+async def test_refused_rows_are_found_in_the_results(shopify: FakeShopify, client: ShopifyClient) -> None:
+    refused = {"message": "no"}
+    row = {"data": {"tagsAdd": {"userErrors": [refused]}}, "__lineNumber": 0}
+    shopify.http.add_response(url=RESULTS, json=row)
+    [result] = await client.bulk_mutation_results(done())
+    assert (result["line_number"], result["success"], result["errors"]) == (0, False, [refused])
+
+
 async def test_a_bulk_mutation_is_never_started_twice(shopify: FakeShopify, client: ShopifyClient) -> None:
     upload(shopify)
     shopify.http.add_response(url=UPLOADS, status_code=201)

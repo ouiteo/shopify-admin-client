@@ -29,12 +29,11 @@ from shopify_admin_client import (
     Variable,
     edges,
     iterate_nested,
-    parse_bulk_mutation_results,
     queries,
     shopifyql,
     with_fields,
 )
-from shopify_admin_client.types import MetafieldIdentifier, MetafieldInput
+from shopify_admin_client.types import MetafieldIdentifierInput, MetafieldsSetInput, ProductVariantsRow, PublishableRow
 
 RUN = f"client-test-{uuid.uuid4().hex[:8]}"
 PIXEL = base64.b64decode(
@@ -120,7 +119,7 @@ async def eventually(check: Callable[[], Awaitable[Any]], expected: Any) -> None
 
 
 async def succeeded(client: ShopifyClient, operation: BulkOperation) -> None:
-    results = parse_bulk_mutation_results([row async for row in client.bulk_results(operation)])
+    results = await client.bulk_mutation_results(operation)
     assert results and all(result["success"] for result in results), results
 
 
@@ -176,9 +175,15 @@ async def test_bulk_reads(client: ShopifyClient, products: list[dict[str, Any]])
         return shape(await client.fetch_bulk("products", fields, query=RUN, children=children))
 
     await eventually(found, expected)
-    operation = await client.run_bulk_operation_query(queries.bulk("products", fields, query=RUN), group_objects=True)
-    assert operation.object_count >= 8
-    assert shape([p async for p in iterate_nested(client.bulk_results(operation), children)]) == expected
+
+    async def found_grouped() -> dict[str, tuple[int, int]]:
+        operation = await client.run_bulk_operation_query(
+            queries.bulk("products", fields, query=RUN), group_objects=True
+        )
+        return shape([p async for p in iterate_nested(client.bulk_results(operation), children)])
+
+    # Each bulk operation searches afresh, and can see an older index than the last one did.
+    await eventually(found_grouped, expected)
 
 
 async def test_errors(client: ShopifyClient, products: list[dict[str, Any]]) -> None:
@@ -236,7 +241,7 @@ async def test_products_and_variants(client: ShopifyClient, products: list[dict[
     assert (await read(client, product_id, "product", ["vendor"]))["vendor"] == RUN
 
     await client.update_variant_prices(product_id, [{"id": first["id"], "price": "11.00"}])
-    rows = [{"productId": product_id, "variants": [{"id": second["id"], "price": "12.00"}]}]
+    rows: list[ProductVariantsRow] = [{"productId": product_id, "variants": [{"id": second["id"], "price": "12.00"}]}]
     await succeeded(client, await client.product_variants_bulk_update(rows))
     await client.reorder_product_variants(product_id, [{"id": second["id"], "position": 1}])
     nodes = Field(name="nodes", fields=["price"])
@@ -258,7 +263,7 @@ async def test_publishing(client: ShopifyClient, products: list[dict[str, Any]])
         pytest.skip(str(error))
     if not publications:
         pytest.skip("The store has no publications")
-    rows = [{"id": products[0]["id"], "input": [{"publicationId": publications[0]["id"]}]}]
+    rows: list[PublishableRow] = [{"id": products[0]["id"], "input": [{"publicationId": publications[0]["id"]}]}]
     await succeeded(client, await client.publishables_bulk_publish(rows))
     await succeeded(client, await client.publishables_bulk_unpublish(rows))
 
@@ -272,17 +277,17 @@ async def test_metafields(client: ShopifyClient, products: list[dict[str, Any]])
     try:
         assert await client.get_metafield_definitions("PRODUCT", namespace=namespace) == [definition]
 
-        note = MetafieldInput(ownerId=owner, namespace=namespace, key="note", value="a")
+        note = MetafieldsSetInput(ownerId=owner, namespace=namespace, key="note", value="a")
         [written] = await client.set_metafields([note])
-        stale = MetafieldInput(ownerId=owner, namespace=namespace, key="note", value="b", compareDigest="stale")
+        stale = MetafieldsSetInput(ownerId=owner, namespace=namespace, key="note", value="b", compareDigest="stale")
         assert (await client.compare_and_set_metafields([stale]))["userErrors"]
-        fresh = MetafieldInput(
+        fresh = MetafieldsSetInput(
             ownerId=owner, namespace=namespace, key="note", value="b", compareDigest=written["compareDigest"]
         )
         assert not (await client.compare_and_set_metafields([fresh]))["userErrors"]
 
         many = [
-            MetafieldInput(
+            MetafieldsSetInput(
                 ownerId=product["id"],
                 namespace=namespace,
                 key=f"key_{number}",
@@ -295,7 +300,7 @@ async def test_metafields(client: ShopifyClient, products: list[dict[str, Any]])
         assert len(await client.set_metafields(many)) == 30
         await succeeded(client, await client.metafields_bulk_set(many))
 
-        gone = [MetafieldIdentifier(ownerId=owner, namespace=namespace, key=key) for key in ("note", "missing")]
+        gone = [MetafieldIdentifierInput(ownerId=owner, namespace=namespace, key=key) for key in ("note", "missing")]
         assert len(await client.delete_metafields(gone)) == 1
     finally:
         await client.delete_metafield_definition(definition["id"], delete_associated_metafields=True)

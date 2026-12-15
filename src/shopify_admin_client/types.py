@@ -268,17 +268,6 @@ class ShopifyEntityCounts(StrEnum):
     webhookSubscriptionsCount = "webhookSubscriptionsCount"
 
 
-class WebhookSubscriptionInput(TypedDict):
-    """``uri`` is an HTTPS URL, an EventBridge event source ARN, or ``pubsub://{project}:{topic}``."""
-
-    uri: str
-    format: NotRequired[Literal["JSON", "XML"]]
-    filter: NotRequired[str]
-    includeFields: NotRequired[list[str]]
-    metafieldNamespaces: NotRequired[list[str]]
-    name: NotRequired[str]
-
-
 MetafieldOwnerType = Literal[
     "API_PERMISSION",
     "ARTICLE",
@@ -316,7 +305,9 @@ UploadResource = Literal[
     "FILE",
     "IMAGE",
     "MODEL_3D",
+    "PRODUCT_IMAGE",
     "RETURN_LABEL",
+    "SHOP_IMAGE",
     "URL_REDIRECT_IMPORT",
     "VIDEO",
 ]
@@ -332,27 +323,6 @@ class StagedUpload:
 
     resource_url: str
     path: str
-
-
-class MetafieldInput(TypedDict):
-    """``type`` is needed when the metafield has no definition.
-
-    Leave ``compareDigest`` out to overwrite whatever is there. Set it to the digest you read to write only
-    if nothing has changed since, or to None to write only if there is no value yet.
-    """
-
-    ownerId: str
-    namespace: str
-    key: str
-    value: str
-    type: NotRequired[str]
-    compareDigest: NotRequired[str | None]
-
-
-class MetafieldIdentifier(TypedDict):
-    ownerId: str
-    namespace: str
-    key: str
 
 
 class SubscriptionCreated(TypedDict):
@@ -399,6 +369,12 @@ class MetafieldResult(TypedDict):
     compareDigest: str
 
 
+class DeletedMetafield(TypedDict):
+    ownerId: str
+    namespace: str
+    key: str
+
+
 class CompareAndSetResult(TypedDict):
     """``metafields`` is null when Shopify refused the write, and ``userErrors`` says why."""
 
@@ -422,36 +398,6 @@ class JobResult(TypedDict, total=False):
     done: bool
 
 
-class MoveInput(TypedDict):
-    id: str
-    newPosition: str | int
-
-
-class VariantPositionInput(TypedDict):
-    id: str
-    position: int
-
-
-class CollectionInput(TypedDict, total=False):
-    """Input for collectionCreate / collectionUpdate mutations.
-
-    ``id`` is required for updates; ``title`` is required for creates.
-    All other fields map to the Shopify ``CollectionInput`` input object.
-    """
-
-    id: str
-    title: str
-    descriptionHtml: str
-    handle: str
-    sortOrder: str
-    templateSuffix: str
-
-
-class RedirectRow(TypedDict):
-    source_url: str
-    target_url: str
-
-
 class ShopifyqlColumn(TypedDict):
     """Column metadata from a ShopifyQL query response."""
 
@@ -470,3 +416,250 @@ class ShopifyqlResult(TypedDict):
 
     columns: list[ShopifyqlColumn]
     rows: list[dict[str, Any]]
+
+
+##########
+# Inputs #
+##########
+# These have the names and fields of Shopify's own input types, and make schema checks that they still do. A field
+# is required here when the mutation needs it, which is more often than Shopify's schema says. The few nested
+# inputs without a type are left as dicts.
+CollectionSortOrder = Literal[
+    "ALPHA_ASC",
+    "ALPHA_DESC",
+    "BEST_SELLING",
+    "CREATED",
+    "CREATED_DESC",
+    "MANUAL",
+    "MOST_RELEVANT",
+    "PRICE_ASC",
+    "PRICE_DESC",
+]
+ProductStatus = Literal["ACTIVE", "ARCHIVED", "DRAFT", "UNLISTED"]
+
+
+class SEOInput(TypedDict, total=False):
+    title: str | None
+    description: str | None
+
+
+class ImageInput(TypedDict, total=False):
+    id: str
+    altText: str | None
+    src: str
+
+
+class MetafieldInput(TypedDict, total=False):
+    """A metafield set along with the product, variant or collection it belongs to."""
+
+    id: str
+    namespace: str
+    key: str
+    value: str
+    type: str
+
+
+class MetafieldsSetInput(TypedDict):
+    """``type`` is needed when the metafield has no definition.
+
+    Leave ``compareDigest`` out to overwrite whatever is there. Set it to the digest you read to write only
+    if nothing has changed since, or to None to write only if there is no value yet.
+    """
+
+    ownerId: str
+    namespace: str
+    key: str
+    value: str
+    type: NotRequired[str]
+    compareDigest: NotRequired[str | None]
+
+
+class MetafieldIdentifierInput(TypedDict):
+    ownerId: str
+    namespace: str
+    key: str
+
+
+class MetafieldDefinitionValidationInput(TypedDict):
+    name: str
+    value: str
+
+
+class MetafieldDefinitionInput(TypedDict):
+    name: str
+    namespace: NotRequired[str]
+    key: str
+    type: str
+    ownerType: MetafieldOwnerType
+    description: NotRequired[str | None]
+    pin: NotRequired[bool]
+    validations: NotRequired[list[MetafieldDefinitionValidationInput]]
+    access: NotRequired[dict[str, Any]]
+    capabilities: NotRequired[dict[str, Any]]
+    constraints: NotRequired[dict[str, Any]]
+
+
+class MetaobjectFieldInput(TypedDict):
+    key: str
+    value: str
+
+
+class WebhookSubscriptionInput(TypedDict):
+    """``uri`` is an HTTPS URL, an EventBridge event source ARN, or ``pubsub://{project}:{topic}``."""
+
+    uri: str
+    format: NotRequired[Literal["JSON", "XML"]]
+    filter: NotRequired[str]
+    includeFields: NotRequired[list[str]]
+    metafieldNamespaces: NotRequired[list[str]]
+    metafields: NotRequired[list[dict[str, Any]]]
+    name: NotRequired[str]
+
+
+class ProductUpdateInput(TypedDict):
+    id: str
+    title: NotRequired[str]
+    descriptionHtml: NotRequired[str]
+    handle: NotRequired[str]
+    redirectNewHandle: NotRequired[bool]
+    status: NotRequired[ProductStatus]
+    vendor: NotRequired[str]
+    productType: NotRequired[str]
+    category: NotRequired[str | None]
+    tags: NotRequired[list[str]]
+    seo: NotRequired[SEOInput]
+    collectionsToJoin: NotRequired[list[str]]
+    collectionsToLeave: NotRequired[list[str]]
+    metafields: NotRequired[list[MetafieldInput]]
+    deleteConflictingConstrainedMetafields: NotRequired[bool]
+    requiresSellingPlan: NotRequired[bool]
+    templateSuffix: NotRequired[str | None]
+    giftCardTemplateSuffix: NotRequired[str | None]
+
+
+class WeightInput(TypedDict):
+    value: float
+    unit: Literal["GRAMS", "KILOGRAMS", "OUNCES", "POUNDS"]
+
+
+class InventoryItemMeasurementInput(TypedDict, total=False):
+    weight: WeightInput
+    shippingPackageId: str
+
+
+class InventoryItemInput(TypedDict, total=False):
+    sku: str | None
+    cost: str | float | None
+    tracked: bool
+    requiresShipping: bool
+    measurement: InventoryItemMeasurementInput
+    countryCodeOfOrigin: str | None
+    provinceCodeOfOrigin: str | None
+    harmonizedSystemCode: str | None
+    countryHarmonizedSystemCodes: list[dict[str, Any]]
+
+
+class VariantOptionValueInput(TypedDict, total=False):
+    id: str
+    name: str
+    linkedMetafieldValue: str
+    optionId: str
+    optionName: str
+
+
+class ProductVariantsBulkInput(TypedDict):
+    """A change to one variant. Send prices as text, such as ``"9.99"``, so they aren't rounded."""
+
+    id: str
+    price: NotRequired[str | float]
+    compareAtPrice: NotRequired[str | float | None]
+    barcodes: NotRequired[list[dict[str, Any]]]
+    inventoryItem: NotRequired[InventoryItemInput]
+    inventoryPolicy: NotRequired[Literal["CONTINUE", "DENY"]]
+    inventoryQuantities: NotRequired[list[dict[str, Any]]]
+    quantityAdjustments: NotRequired[list[dict[str, Any]]]
+    optionValues: NotRequired[list[VariantOptionValueInput]]
+    metafields: NotRequired[list[MetafieldInput]]
+    mediaId: NotRequired[str | None]
+    mediaSrc: NotRequired[list[str]]
+    published: NotRequired[bool]
+    requiresComponents: NotRequired[bool]
+    showUnitPrice: NotRequired[bool | None]
+    taxable: NotRequired[bool]
+    taxCode: NotRequired[str | None]
+    unitPriceMeasurement: NotRequired[dict[str, Any]]
+
+
+class ProductVariantPositionInput(TypedDict):
+    id: str
+    position: int
+
+
+class PublicationInput(TypedDict):
+    """``publishDate`` is an ISO 8601 time to publish at, which only the online store takes."""
+
+    publicationId: str
+    publishDate: NotRequired[str]
+
+
+class CollectionCreateInput(TypedDict):
+    title: str
+    descriptionHtml: NotRequired[str]
+    handle: NotRequired[str]
+    image: NotRequired[ImageInput]
+    metafields: NotRequired[list[MetafieldInput]]
+    seo: NotRequired[SEOInput]
+    sortOrder: NotRequired[CollectionSortOrder]
+    sources: NotRequired[list[dict[str, Any]]]
+    templateSuffix: NotRequired[str | None]
+
+
+class CollectionUpdateInput(TypedDict):
+    id: str
+    title: NotRequired[str]
+    descriptionHtml: NotRequired[str]
+    handle: NotRequired[str]
+    redirectNewHandle: NotRequired[bool]
+    image: NotRequired[ImageInput | None]
+    metafields: NotRequired[list[MetafieldInput]]
+    seo: NotRequired[SEOInput]
+    sortOrder: NotRequired[CollectionSortOrder]
+    sourcesToCreate: NotRequired[list[dict[str, Any]]]
+    sourcesToUpdate: NotRequired[list[dict[str, Any]]]
+    sourcesToDelete: NotRequired[list[str]]
+    templateSuffix: NotRequired[str | None]
+
+
+class MoveInput(TypedDict):
+    id: str
+    newPosition: str | int
+
+
+################################
+# Rows for bulk mutation calls #
+################################
+class TagsRow(TypedDict):
+    id: str
+    tags: list[str]
+
+
+class ProductVariantsRow(TypedDict):
+    productId: str
+    variants: list[ProductVariantsBulkInput]
+
+
+class InventoryItemRow(TypedDict):
+    id: str
+    input: InventoryItemInput
+
+
+class PublishableRow(TypedDict):
+    """A product or collection, and where to publish it or stop publishing it."""
+
+    id: str
+    input: list[PublicationInput]
+
+
+class RedirectRow(TypedDict):
+    source_url: str
+    target_url: str

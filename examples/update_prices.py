@@ -10,7 +10,8 @@ import os
 import sys
 from decimal import Decimal
 
-from shopify_admin_client import Argument, Field, ShopifyClient, parse_bulk_mutation_results
+from shopify_admin_client import Argument, Field, ShopifyClient
+from shopify_admin_client.types import ProductVariantsRow
 
 # Products with more variants than this would need fetch_bulk.
 VARIANTS = Field(
@@ -31,7 +32,7 @@ async def main(tag: str) -> None:
             print("No products have that tag")
             return
 
-        rows = [
+        rows: list[ProductVariantsRow] = [
             {
                 "productId": product["id"],
                 "variants": [{"id": v["id"], "price": raised(v["price"])} for v in product["variants"]["nodes"]],
@@ -41,8 +42,7 @@ async def main(tag: str) -> None:
         operation = await client.product_variants_bulk_update(rows)
 
         # An operation can complete although some of its rows were refused.
-        results = [row async for row in client.bulk_results(operation)]
-        for result in parse_bulk_mutation_results(results):
+        for result in await client.bulk_mutation_results(operation):
             if not result["success"]:
                 print(rows[result["line_number"]]["productId"], result["errors"])
 

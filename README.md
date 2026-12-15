@@ -149,16 +149,29 @@ async for product in iterate_nested(client.bulk_results(operation), {"ProductVar
 There are bulk writes for products, variants, inventory items, metafields, tags and publishing, and `run_bulk_operation_mutation` runs any other mutation once for each row. It uploads the rows for you. **An operation can complete although some rows were refused**, so check:
 
 ```python
-from shopify_admin_client import parse_bulk_mutation_results
-
 rows = [{"id": "gid://shopify/Product/1", "tags": ["sale"]}]
 operation = await client.run_bulk_operation_mutation(queries.tags_add(), rows)
-for result in parse_bulk_mutation_results([row async for row in client.bulk_results(operation)]):
+for result in await client.bulk_mutation_results(operation):
     if not result["success"]:
         print(rows[result["line_number"]], result["errors"])
 ```
 
 These wait until the operation finishes, however long that takes: pass `timeout` in seconds to the methods that take it, or use `asyncio.timeout`. With `wait=False` they return at once, and you can call `wait_for_bulk_operation` later or [let a webhook tell you](https://github.com/ouiteo/shopify-admin-client/blob/main/examples/webhooks.py). If you stop waiting for a query, it's canceled, so it doesn't keep one of the five slots Shopify gives each app on a shop. A mutation is left to finish.
+
+## Typed inputs
+
+What you send is typed as well, with the names and fields of Shopify's own inputs, so your type checker finds a misspelt field, a missing ID or an unknown status before Shopify does:
+
+```python
+from shopify_admin_client.types import ProductVariantsRow
+
+rows: list[ProductVariantsRow] = [
+    {"productId": "gid://shopify/Product/1", "variants": [{"id": "gid://shopify/ProductVariant/1", "price": "9.99"}]}
+]
+await client.product_variants_bulk_update(rows)
+```
+
+They're ordinary dicts when your code runs, and nothing checks them then but Shopify. CI compares them with its published schema.
 
 ## Uploading files
 

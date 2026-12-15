@@ -22,7 +22,7 @@ test: ## Run the test suite, which has to cover every line and branch
 live: ## Test against a development store, with SHOP and TOKEN set
 	uv run pytest tests_live
 
-schema: ## Check every query against the schema Shopify publishes
+schema: ## Check every query and input type against the schema Shopify publishes
 	uv run python scripts/check_schema.py
 
 build: ## Build the package, then check it installs and imports
