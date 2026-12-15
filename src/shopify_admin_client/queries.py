@@ -944,62 +944,81 @@ def update_collection_mutation() -> Operation:
     )
 
 
-def collection_add_products_mutation() -> Operation:
+_COLLECTION_SOURCES = Field(
+    name="sources",
+    fields=[
+        "id",
+        InlineFragment(
+            type="CollectionConditionsSource",
+            fields=[
+                "shareable",
+                "targetType",
+                Field(name="inclusion", fields=[Field(name="conditions", fields=["id"])]),
+            ],
+        ),
+    ],
+)
+
+
+def collection_sources_query() -> Operation:
     return Operation(
-        type="mutation",
-        name="collectionAddProducts",
-        variables=[
-            Variable(name="id", type="ID!"),
-            Variable(name="productIds", type="[ID!]!"),
-        ],
+        type="query",
+        name="collectionSources",
+        variables=[Variable(name="id", type="ID!")],
         queries=[
             Query(
-                name="collectionAddProducts",
-                arguments=[
-                    Argument(name="id", value="$id"),
-                    Argument(name="productIds", value="$productIds"),
-                ],
-                fields=[
-                    Field(name="collection", fields=[Field(name="id")]),
-                    Field(
-                        name="userErrors",
-                        fields=[
-                            Field(name="field"),
-                            Field(name="message"),
-                        ],
-                    ),
-                ],
-            ),
+                name="collection",
+                arguments=[Argument(name="id", value="$id")],
+                fields=["id", _COLLECTION_SOURCES],
+            )
         ],
     )
 
 
-def collection_remove_products_mutation() -> Operation:
-    return Operation(
-        type="mutation",
-        name="collectionRemoveProducts",
-        variables=[
-            Variable(name="id", type="ID!"),
-            Variable(name="productIds", type="[ID!]!"),
+def collection_source_selections_query() -> Operation:
+    """The first 250 products picked by hand in a collection source."""
+    selections = Field(
+        name="selections",
+        arguments=[Argument(name="first", value=250)],
+        fields=[
+            Field(name="nodes", fields=[Field(name="product", fields=["id"])]),
+            Field(name="pageInfo", fields=["hasNextPage"]),
         ],
+    )
+    return Operation(
+        type="query",
+        name="collectionSourceSelections",
+        variables=[Variable(name="id", type="ID!")],
         queries=[
             Query(
-                name="collectionRemoveProducts",
-                arguments=[
-                    Argument(name="id", value="$id"),
-                    Argument(name="productIds", value="$productIds"),
-                ],
+                name="node",
+                arguments=[Argument(name="id", value="$id")],
                 fields=[
-                    Field(name="job", fields=[Field(name="id")]),
-                    Field(
-                        name="userErrors",
-                        fields=[
-                            Field(name="field"),
-                            Field(name="message"),
-                        ],
-                    ),
+                    InlineFragment(
+                        type="CollectionConditionsSource", fields=[Field(name="inclusion", fields=[selections])]
+                    )
                 ],
-            ),
+            )
+        ],
+    )
+
+
+def collection_update_sources_mutation() -> Operation:
+    """``collectionUpdate`` for changes to what is in a collection."""
+    return Operation(
+        type="mutation",
+        name="collectionUpdateSources",
+        variables=[Variable(name="collection", type="CollectionUpdateInput!")],
+        queries=[
+            Query(
+                name="collectionUpdate",
+                arguments=[Argument(name="collection", value="$collection")],
+                fields=[
+                    Field(name="collection", fields=["id", _COLLECTION_SOURCES]),
+                    Field(name="job", fields=["id"]),
+                    Field(name="userErrors", fields=["field", "message"]),
+                ],
+            )
         ],
     )
 

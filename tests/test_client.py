@@ -1089,7 +1089,7 @@ async def test_reorder_products_in_collection(mock_shopify_api: dict[str, dict[s
     mock_shopify_api["collectionReorderProducts"] = json_fixture("collection/reorder_products.json")
     async with ShopifyClient("test-store", "access-token") as client:
         moves: list[MoveInput] = [
-            {"productId": "gid://shopify/Product/20995642", "newPosition": 1},
+            {"id": "gid://shopify/Product/20995642", "newPosition": 1},
         ]
         response = await client.reorder_products_in_collection("gid://shopify/Collection/79210309", moves)
 
@@ -1116,7 +1116,7 @@ async def test_reorder_products_in_collection_user_errors_with_code(
     }
     async with ShopifyClient("test-store", "access-token") as client:
         moves: list[MoveInput] = [
-            {"productId": "gid://shopify/Product/999", "newPosition": 1},
+            {"id": "gid://shopify/Product/999", "newPosition": 1},
         ]
         with pytest.raises(
             CollectionReorderUserError,
@@ -1126,7 +1126,7 @@ async def test_reorder_products_in_collection_user_errors_with_code(
     assert exc_info.value.code == "INVALID_MOVE"
 
 
-REORDER_MOVES: list[MoveInput] = [{"productId": "gid://shopify/Product/1", "newPosition": 0}]
+REORDER_MOVES: list[MoveInput] = [{"id": "gid://shopify/Product/1", "newPosition": 0}]
 
 
 @pytest.fixture
@@ -1288,30 +1288,6 @@ async def test_duplicate_collection_user_errors(mock_shopify_api: dict[str, dict
             await client.duplicate_collection("gid://shopify/Collection/404", "Nope")
 
 
-async def test_add_products_to_collection(mock_shopify_api: dict[str, dict[str, Any]]) -> None:
-    mock_shopify_api["collectionAddProducts"] = json_fixture("collection/add_products.json")
-
-    async with ShopifyClient("test-store", "access-token") as client:
-        result = await client.add_products_to_collection(
-            "gid://shopify/Collection/5001",
-            ["gid://shopify/Product/6001", "gid://shopify/Product/6002"],
-        )
-
-    assert result["id"] == "gid://shopify/Collection/5001"
-
-
-async def test_remove_products_from_collection(mock_shopify_api: dict[str, dict[str, Any]]) -> None:
-    mock_shopify_api["collectionRemoveProducts"] = json_fixture("collection/remove_products.json")
-
-    async with ShopifyClient("test-store", "access-token") as client:
-        job = await client.remove_products_from_collection(
-            "gid://shopify/Collection/5001",
-            ["gid://shopify/Product/6001", "gid://shopify/Product/6002"],
-        )
-
-    assert job == {"id": "gid://shopify/Job/af3cb206-d472-4a54-902b-f34df6af4eb5"}
-
-
 async def test_create_manual_collection_user_errors(mock_shopify_api: dict[str, dict[str, Any]]) -> None:
     mock_shopify_api["collectionCreate"] = {
         "data": {
@@ -1340,33 +1316,6 @@ async def test_update_collection_user_errors(mock_shopify_api: dict[str, dict[st
     async with ShopifyClient("test-store", "access-token") as client:
         with pytest.raises(QueryError):
             await client.update_collection({"id": "gid://shopify/Collection/missing", "title": "X"})
-
-
-async def test_add_products_to_collection_user_errors(mock_shopify_api: dict[str, dict[str, Any]]) -> None:
-    mock_shopify_api["collectionAddProducts"] = {
-        "data": {
-            "collectionAddProducts": {
-                "collection": None,
-                "userErrors": [{"field": ["id"], "message": "Smart collection"}],
-            }
-        }
-    }
-
-    async with ShopifyClient("test-store", "access-token") as client:
-        with pytest.raises(QueryError):
-            await client.add_products_to_collection("gid://shopify/Collection/5001", ["gid://shopify/Product/6001"])
-
-
-async def test_remove_products_from_collection_user_errors(mock_shopify_api: dict[str, dict[str, Any]]) -> None:
-    mock_shopify_api["collectionRemoveProducts"] = {
-        "data": {"collectionRemoveProducts": {"job": None, "userErrors": [{"field": ["id"], "message": "Not found"}]}}
-    }
-
-    async with ShopifyClient("test-store", "access-token") as client:
-        with pytest.raises(QueryError):
-            await client.remove_products_from_collection(
-                "gid://shopify/Collection/missing", ["gid://shopify/Product/6001"]
-            )
 
 
 SIMPLE_QUERY = Operation(type="query", name="testQuery", queries=[Query(name="shop", fields=["name"])])

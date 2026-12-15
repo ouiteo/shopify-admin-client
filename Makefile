@@ -1,4 +1,4 @@
-.PHONY: help deps lint check test schema build version
+.PHONY: help deps lint check test live schema build version
 .DEFAULT_GOAL := help
 
 help: ## Display help message
@@ -18,6 +18,9 @@ check: ## Check formatting, lint and types
 
 test: ## Run the test suite, which has to cover every line and branch
 	uv run pytest --cov
+
+live: ## Test against a development store, with SHOP and TOKEN set
+	uv run pytest tests_live
 
 schema: ## Check every query against the schema Shopify publishes
 	uv run python scripts/check_schema.py
