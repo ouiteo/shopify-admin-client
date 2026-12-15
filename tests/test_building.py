@@ -72,6 +72,13 @@ def test_edges() -> None:
     assert flat(Operation(queries=[query])) == expected
 
 
+def test_edges_take_any_argument() -> None:
+    metafields = edges("metafields", ["value"], keys=["custom.a", "custom.b"], reverse=True)
+    rendered = Operation(type="query", queries=[Query(name="products", fields=[metafields])]).render()
+    assert 'keys: ["custom.a", "custom.b"]' in rendered
+    assert "reverse: true" in rendered
+
+
 def test_fields_can_be_added_anywhere_without_changing_the_original() -> None:
     nodes = Field(name="nodes", alias="items", fields=["id", InlineFragment(type="Product", fields=["title"])])
     original = Operation(queries=[Query(name="products", fields=[Fragment(name="F", type="X", fields=["id"]), nodes])])

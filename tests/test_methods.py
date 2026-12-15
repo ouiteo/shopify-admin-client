@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from shopify_admin_client import OutcomeUnknownError, ShopifyClient, ShopifyWebhookTopic
-from shopify_admin_client.types import MetafieldInput
+from shopify_admin_client.types import MetafieldsSetInput
 
 from .conftest import FakeShopify
 
@@ -153,8 +153,8 @@ async def test_metafield_definitions(shopify: FakeShopify, client: ShopifyClient
     ]
 
 
-def metafields(count: int) -> list[MetafieldInput]:
-    return [MetafieldInput(ownerId="1", namespace="a", key=str(number), value="x") for number in range(count)]
+def metafields(count: int) -> list[MetafieldsSetInput]:
+    return [MetafieldsSetInput(ownerId="1", namespace="a", key=str(number), value="x") for number in range(count)]
 
 
 async def test_metafields_are_written_in_batches_and_all_returned(shopify: FakeShopify, client: ShopifyClient) -> None:
@@ -176,7 +176,7 @@ async def test_metafields_are_only_written_again_when_that_is_safe(shopify: Fake
 async def test_a_lost_compare_and_set_is_returned(shopify: FakeShopify, client: ShopifyClient) -> None:
     stale = {"message": "changed", "code": "STALE_OBJECT"}
     shopify.mutation("metafieldsSet", stale, metafields=None)
-    claim: MetafieldInput = {**metafields(1)[0], "compareDigest": None}
+    claim: MetafieldsSetInput = {**metafields(1)[0], "compareDigest": None}
     assert await client.compare_and_set_metafields([claim]) == {"metafields": None, "userErrors": [stale]}
     # Sending null means "only if there's no value yet", so it must arrive.
     assert shopify.sent[0][1]["metafields"][0]["compareDigest"] is None
