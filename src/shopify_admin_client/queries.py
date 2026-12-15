@@ -86,7 +86,16 @@ def access_scopes() -> Operation:
 ###################
 # Bulk operations #
 ###################
-BULK_OPERATION: list[FieldT] = ["id", "type", "status", "errorCode", "objectCount", "url", "partialDataUrl"]
+BULK_OPERATION: list[FieldT] = [
+    "id",
+    "type",
+    "status",
+    "errorCode",
+    "objectCount",
+    "url",
+    "partialDataUrl",
+    "completedAt",
+]
 
 
 def bulk(entity: str, fields: FieldsT, *, query: str = "") -> Operation:

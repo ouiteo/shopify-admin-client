@@ -45,6 +45,7 @@ class FakeShopify:
             "objectCount": "1",
             "url": None,
             "partialDataUrl": None,
+            "completedAt": None,
             **state,
         }
         if name == "node":

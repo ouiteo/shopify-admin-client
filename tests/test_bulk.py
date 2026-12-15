@@ -3,6 +3,7 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -150,9 +151,16 @@ async def test_an_invalid_bulk_query(shopify: FakeShopify, client: ShopifyClient
         await client.fetch_bulk("products", ["id"])
 
 
+async def test_when_an_operation_finished(shopify: FakeShopify, client: ShopifyClient) -> None:
+    shopify.bulk(completedAt="2026-01-01T09:30:00Z")
+    operation = await client.get_bulk_operation(ID)
+    assert operation and operation.completed_at == datetime(2026, 1, 1, 9, 30, tzinfo=UTC)
+
+
 async def test_running_operations(shopify: FakeShopify, client: ShopifyClient) -> None:
     base = {"id": ID, "type": "MUTATION", "errorCode": None, "objectCount": "0", "url": None, "partialDataUrl": None}
-    shopify.data(bulkOperations={"nodes": [{**base, "status": "RUNNING"}, {**base, "status": "COMPLETED"}]})
+    finished = {**base, "status": "COMPLETED", "completedAt": "2026-01-01T00:00:00Z"}
+    shopify.data(bulkOperations={"nodes": [{**base, "status": "RUNNING", "completedAt": None}, finished]})
     assert [operation.status for operation in await client.running_bulk_operations("MUTATION")] == ["RUNNING"]
     assert shopify.sent[0][1]["query"].startswith("operation_type:mutation")
 
