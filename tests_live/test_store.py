@@ -34,7 +34,7 @@ from shopify_admin_client import (
     shopifyql,
     with_fields,
 )
-from shopify_admin_client.types import MetafieldIdentifierInput, MetafieldInput
+from shopify_admin_client.types import MetafieldIdentifier, MetafieldInput
 
 RUN = f"client-test-{uuid.uuid4().hex[:8]}"
 PIXEL = base64.b64decode(
@@ -295,7 +295,7 @@ async def test_metafields(client: ShopifyClient, products: list[dict[str, Any]])
         assert len(await client.set_metafields(many)) == 30
         await succeeded(client, await client.metafields_bulk_set(many))
 
-        gone = [MetafieldIdentifierInput(ownerId=owner, namespace=namespace, key=key) for key in ("note", "missing")]
+        gone = [MetafieldIdentifier(ownerId=owner, namespace=namespace, key=key) for key in ("note", "missing")]
         assert len(await client.delete_metafields(gone)) == 1
     finally:
         await client.delete_metafield_definition(definition["id"], delete_associated_metafields=True)

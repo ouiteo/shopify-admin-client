@@ -5,7 +5,6 @@ and ``exchange_session_token``. An app that isn't embedded sends the merchant th
 uses ``exchange_code``. An app for stores in your own organization can use ``client_credentials``.
 """
 
-import asyncio
 import base64
 import hashlib
 import hmac
@@ -20,11 +19,10 @@ from urllib.parse import urlencode, urlsplit
 
 import httpx
 
-from ._utils import normalize_shop_domain, retry_after, retry_wait
+from ._utils import normalize_shop_domain, retry_after, retrying
 from .exceptions import (
     InvalidRequestError,
     ResponseError,
-    RetryableError,
     ServerError,
     ThrottledError,
     TokenGrantError,
@@ -37,7 +35,6 @@ ACCESS_TOKEN_TYPES = {
     "online": "urn:shopify:params:oauth:token-type:online-access-token",
 }
 _OAUTH_ERROR = re.compile(r"Oauth error\s+([\w-]+)\s*:\s*([^<\r\n]+)", re.IGNORECASE)
-_GRANT_ATTEMPTS = 4
 
 
 @dataclass(frozen=True)
@@ -101,7 +98,7 @@ async def exchange_code(
 ) -> Token:
     """Swap the code from an install for an offline token. A code works once, so this is never retried."""
     grant = {"code": code, "expiring": str(int(expiring))}
-    return await _grant(shop, client_id, client_secret, grant, proxy=proxy, attempts=1)
+    return await _grant(shop, client_id, client_secret, grant, proxy=proxy, retries=0)
 
 
 async def exchange_session_token(
@@ -140,7 +137,10 @@ async def client_credentials(shop: str, client_id: str, client_secret: str, *, p
 async def refresh_access_token(
     shop: str, refresh_token: str, client_id: str, client_secret: str, *, proxy: str | None = None
 ) -> Token:
-    """Swap a refresh token for a new pair. Store both: the old refresh token stops working once the new is used.
+    """Swap a refresh token for a new pair. Store both.
+
+    If the answer is lost, Shopify accepts the same refresh token again, so this is retried. Once either new token
+    is used, the old one is spent.
 
     Two processes must not refresh the same shop at once. See ``TokenGrantError.needs_authorization`` for what
     to do when Shopify refuses.
@@ -174,19 +174,16 @@ async def _grant(
     grant: dict[str, str],
     *,
     proxy: str | None,
-    attempts: int = _GRANT_ATTEMPTS,
+    retries: int = 3,
 ) -> Token:
     url = f"https://{normalize_shop_domain(shop)}/admin/oauth/access_token"
     body = {"client_id": client_id, "client_secret": client_secret, **grant}
     async with httpx.AsyncClient(proxy=proxy, timeout=30) as client:
-        for attempt in range(attempts):
-            try:
-                return _read_grant(shop, await client.post(url, json=body, headers={"Accept": "application/json"}))
-            except (RetryableError, httpx.TransportError) as error:
-                if attempt + 1 == attempts:
-                    raise
-                await asyncio.sleep(retry_wait(attempt, error))
-    raise AssertionError("unreachable")  # pragma: no cover
+
+        async def send() -> Token:
+            return _read_grant(shop, await client.post(url, json=body, headers={"Accept": "application/json"}))
+
+        return await retrying(send, retries)
 
 
 def _read_grant(shop: str, response: httpx.Response) -> Token:

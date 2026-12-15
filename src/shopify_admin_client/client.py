@@ -15,7 +15,16 @@ import httpx
 from graphql_query import Operation
 
 from . import queries
-from ._utils import MAX_WAIT, batches, find_connection, normalize_shop_domain, retry_after, retry_wait
+from ._utils import (
+    MAX_WAIT,
+    batches,
+    find_connection,
+    normalize_shop_domain,
+    retry_after,
+    retry_wait,
+    retrying,
+    user_errors,
+)
 from .building import FieldsT, with_fields
 from .bulk import BulkOperation, BulkType, nest_rows
 from .exceptions import (
@@ -36,10 +45,9 @@ from .exceptions import (
 from .types import (
     CollectionInput,
     CompareAndSetResult,
-    DeletedMetafield,
     JobResult,
     MetafieldDefinitionResult,
-    MetafieldIdentifierInput,
+    MetafieldIdentifier,
     MetafieldInput,
     MetafieldOwnerType,
     MetafieldResult,
@@ -105,11 +113,13 @@ class ShopifyClient:
         self.version = version
         self.url = f"https://{self.shop_domain}/admin/api/{version}/graphql.json"
         self._access_token = access_token
-        self._timeout = timeout
         self._max_retries = max_retries
         self._token_refresh_callback = token_refresh_callback
         self._refresh_lock = asyncio.Lock()
+        self._refresh_failure: Exception | None = None
         self._session = httpx.AsyncClient(proxy=proxy, timeout=timeout, headers={"Accept": "application/json"})
+        # Shopify's file storage mustn't be sent the access token.
+        self._storage = httpx.AsyncClient(timeout=timeout)
 
     async def __aenter__(self) -> Self:
         return self
@@ -125,6 +135,7 @@ class ShopifyClient:
     async def aclose(self) -> None:
         """Close the client's connections."""
         await self._session.aclose()
+        await self._storage.aclose()
 
     ###########
     # GraphQL #
@@ -185,9 +196,7 @@ class ShopifyClient:
         name, payload = next(iter(response["data"].items()))
         if payload is None:
             raise QueryError(f"{name} returned nothing", errors=[], data=response["data"])
-        # Some mutations have errors of another name too, such as mediaUserErrors.
-        errors = [error for key, value in payload.items() if key.lower().endswith("usererrors") for error in value]
-        if errors:
+        if errors := user_errors(payload):
             raise UserError(f"{name} was refused: {'; '.join(_describe(e) for e in errors)}", user_errors=errors)
         return cast(dict[str, Any], payload)
 
@@ -212,13 +221,21 @@ class ShopifyClient:
 
     async def _refresh(self, callback: TokenRefreshCallback, *, rejected: str) -> str:
         """Replace a rejected token, once however many requests it was rejected for."""
+        earlier_failure = self._refresh_failure
         async with self._refresh_lock:
-            if self._access_token == rejected:
-                try:
-                    self._access_token = await callback(rejected)
-                except (RetryableError, httpx.TransportError) as error:
-                    # Not for graphql to retry: the request itself was answered, with a refusal.
-                    raise TokenExpiredError(f"Couldn't refresh the access token for {self.shop_domain}") from error
+            if self._access_token != rejected:
+                return self._access_token
+            if self._refresh_failure and self._refresh_failure is not earlier_failure:
+                raise self._refresh_failure  # it failed while this request was waiting for it
+            try:
+                self._access_token = await callback(rejected)
+            except (RetryableError, httpx.TransportError) as error:
+                # Not for graphql to retry: the request itself was answered, with a refusal.
+                self._refresh_failure = TokenExpiredError(f"Couldn't refresh the token for {self.shop_domain}")
+                raise self._refresh_failure from error
+            except Exception as error:
+                self._refresh_failure = error
+                raise
             return self._access_token
 
     def _check_status(self, response: httpx.Response) -> None:
@@ -531,30 +548,31 @@ class ShopifyClient:
         if not url:
             return
         position, failures, unfinished = 0, 0, b""
-        async with self._storage() as storage:
-            while True:
-                try:
-                    headers = {"Accept-Encoding": "identity", **({"Range": f"bytes={position}-"} if position else {})}
-                    async with storage.stream("GET", url, headers=headers) as response:
-                        await _check_storage(response)
-                        # A server that ignores the range starts again from the beginning.
-                        skip = 0 if response.status_code == 206 else position
-                        async for chunk in response.aiter_bytes():
-                            fresh = chunk[skip:]
-                            skip = max(0, skip - len(chunk))
-                            position += len(fresh)
-                            *lines, unfinished = (unfinished + fresh).split(b"\n")
-                            for line in filter(bytes.strip, lines):
-                                failures = 0
-                                yield _read_row(line, operation)
-                    if unfinished.strip():
-                        yield _read_row(unfinished, operation)
-                    return
-                except (ServerError, httpx.TransportError) as error:
-                    if failures >= self._max_retries:
-                        raise
-                    await asyncio.sleep(retry_wait(failures, error))
-                    failures += 1
+        while True:
+            try:
+                headers = {"Accept-Encoding": "identity", **({"Range": f"bytes={position}-"} if position else {})}
+                async with self._storage.stream("GET", url, headers=headers) as response:
+                    if response.status_code == 416:  # it had dropped after the last byte
+                        break
+                    await _check_storage(response)
+                    # A server that ignores the range starts again from the beginning.
+                    skip = 0 if response.status_code == 206 else position
+                    async for chunk in response.aiter_bytes():
+                        fresh = chunk[skip:]
+                        skip = max(0, skip - len(chunk))
+                        position += len(fresh)
+                        *lines, unfinished = (unfinished + fresh).split(b"\n")
+                        for line in filter(bytes.strip, lines):
+                            failures = 0
+                            yield _read_row(line, operation)
+                break
+            except (ServerError, httpx.TransportError) as error:
+                if failures >= self._max_retries:
+                    raise
+                await asyncio.sleep(retry_wait(failures, error))
+                failures += 1
+        if unfinished.strip():
+            yield _read_row(unfinished, operation)
 
     #########
     # Files #
@@ -581,24 +599,16 @@ class ShopifyClient:
         payload = await self.mutate(queries.staged_uploads_create(), {"input": [upload]}, idempotent=True)
         target = payload["stagedTargets"][0]
         form = {parameter["name"]: parameter["value"] for parameter in target["parameters"]}
-        async with self._storage() as storage:
-            for attempt in range(self._max_retries + 1):  # pragma: no branch
-                try:
-                    files = {"file": (filename, data, mime_type)}
-                    await _check_storage(await storage.post(target["url"], data=form, files=files))
-                    break
-                except (ServerError, httpx.TransportError) as error:
-                    if attempt == self._max_retries:
-                        raise
-                    await asyncio.sleep(retry_wait(attempt, error))
+
+        async def send() -> None:
+            files = {"file": (filename, data, mime_type)}
+            await _check_storage(await self._storage.post(target["url"], data=form, files=files))
+
+        await retrying(send, self._max_retries)
         path = form.get("key", "")
         # For some resources this is only the address of the storage.
         resource_url = target["resourceUrl"]
         return StagedUpload(target["url"] + path if resource_url in (None, target["url"]) else resource_url, path)
-
-    def _storage(self) -> httpx.AsyncClient:
-        """For Shopify's file storage, which mustn't be sent the access token."""
-        return httpx.AsyncClient(timeout=self._timeout)
 
     ############
     # Webhooks #
@@ -663,9 +673,9 @@ class ShopifyClient:
         response = await self.graphql(queries.metafields_set(), {"metafields": metafields})
         return cast(CompareAndSetResult, response["data"]["metafieldsSet"])
 
-    async def delete_metafields(self, metafields: list[MetafieldIdentifierInput]) -> list[DeletedMetafield]:
+    async def delete_metafields(self, metafields: list[MetafieldIdentifier]) -> list[MetafieldIdentifier]:
         """Delete metafields, and return those that were there to delete."""
-        deleted: list[DeletedMetafield] = []
+        deleted: list[MetafieldIdentifier] = []
         for batch in batches(metafields, INPUT_LIMIT):
             payload = await self.mutate(queries.metafields_delete(), {"metafields": batch}, idempotent=True)
             deleted.extend(metafield for metafield in payload["deletedMetafields"] if metafield is not None)
@@ -898,15 +908,14 @@ class ShopifyClient:
         source_id = _hand_picked_source_id(await self._own_collection_sources(collection_id))
         jobs: list[JobResult] = []
         for batch in batches(product_ids, INPUT_LIMIT):
-            selections = [{"productId": product_id} for product_id in batch]
             if source_id:
-                change = _selection_change(source_id, "selectionsToAdd", selections)
+                change = _selection_change(source_id, "selectionsToAdd", batch)
             else:
                 # Shopify refuses an empty source, so it's created with the first products.
                 source = {
                     "title": "Selected products",
                     "targetType": "PRODUCTS",
-                    "inclusion": {"selections": selections},
+                    "inclusion": {"selections": _selections(batch)},
                 }
                 change = {"sourcesToCreate": [{"source": source}]}
             payload = await self._update_collection_sources(collection_id, change)
@@ -926,8 +935,7 @@ class ShopifyClient:
         jobs: list[JobResult] = []
         for source in await self._own_collection_sources(collection_id):
             for batch in batches(product_ids, INPUT_LIMIT):
-                selections = [{"productId": product_id} for product_id in batch]
-                change = _selection_change(source["id"], "selectionsToRemove", selections)
+                change = _selection_change(source["id"], "selectionsToRemove", batch)
                 try:
                     payload = await self._update_collection_sources(collection_id, change)
                 except UserError:
@@ -1010,5 +1018,9 @@ def _hand_picked_source_id(sources: list[dict[str, Any]]) -> str | None:
     return next((source["id"] for source in sources if not source["inclusion"]["conditions"]), None)
 
 
-def _selection_change(source_id: str, change: str, selections: list[dict[str, str]]) -> dict[str, Any]:
-    return {"sourcesToUpdate": [{"condition": {"id": source_id, "inclusion": {change: selections}}}]}
+def _selections(product_ids: list[str]) -> list[dict[str, str]]:
+    return [{"productId": product_id} for product_id in product_ids]
+
+
+def _selection_change(source_id: str, change: str, product_ids: list[str]) -> dict[str, Any]:
+    return {"sourcesToUpdate": [{"condition": {"id": source_id, "inclusion": {change: _selections(product_ids)}}}]}

@@ -42,9 +42,7 @@ def _mutation(root: str, variables: dict[str, str], *fields: FieldT, errors: Fie
 ###########
 # Reading #
 ###########
-def page(
-    entity: str, fields: FieldsT, *, search: bool = True, sort_key: str | None = None, page_size: int = 250
-) -> Operation:
+def page(entity: str, fields: FieldsT, *, search: bool, sort_key: str | None = None, page_size: int = 250) -> Operation:
     """A page of a top-level connection such as ``products``. ``search`` declares ``$query``, which not all take."""
     variables = {"cursor": "String", **({"query": "String"} if search else {})}
     arguments = [Argument(name="first", value=page_size), Argument(name="after", value="$cursor")]

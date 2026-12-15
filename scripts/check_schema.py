@@ -27,7 +27,7 @@ from shopify_admin_client.types import ShopifyEntityCounts, ShopifyWebhookTopic
 URL = f"https://shopify.dev/admin-graphql-direct-proxy/{SHOPIFY_ADMIN_API_VERSION}"
 
 # Something valid for each required argument.
-SAMPLES: dict[str, Any] = {"entity": "products", "fields": ["id"]}
+SAMPLES: dict[str, Any] = {"entity": "products", "fields": ["id"], "search": True}
 
 
 def operations() -> list[tuple[str, str]]:

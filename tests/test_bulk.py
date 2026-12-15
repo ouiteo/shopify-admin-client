@@ -260,6 +260,12 @@ async def test_a_dropped_download_carries_on(
     assert await rows_of(client, done()) == [json.loads(line) for line in FILE.splitlines() if line]
 
 
+async def test_a_download_that_drops_after_the_last_byte(shopify: FakeShopify, client: ShopifyClient) -> None:
+    shopify.http.add_response(url=RESULTS, stream=Dropped(b'{"id":1}\n{"id":2}'))
+    shopify.http.add_response(url=RESULTS, status_code=416)
+    assert await rows_of(client, done()) == [{"id": 1}, {"id": 2}]
+
+
 async def test_the_last_line_needs_no_line_break(shopify: FakeShopify, client: ShopifyClient) -> None:
     shopify.http.add_response(url=RESULTS, content=b'{"id":1}\n{"id":2}')
     assert await rows_of(client, done()) == [{"id": 1}, {"id": 2}]
@@ -353,6 +359,7 @@ def test_mutation_results_are_matched_to_their_rows() -> None:
         {"data": {"tagsAdd": {"node": {}, "userErrors": []}}, "__lineNumber": 0},
         {"data": None, "errors": [broken]},
         {"data": {"tagsAdd": None}, "errors": [broken], "__lineNumber": 3},
+        {"data": {"productCreateMedia": {"mediaUserErrors": [refused]}}, "__lineNumber": 4},
     ]
     results = parse_bulk_mutation_results(rows)
     assert [(r.get("line_number"), r["success"], r["errors"]) for r in results] == [
@@ -360,4 +367,5 @@ def test_mutation_results_are_matched_to_their_rows() -> None:
         (0, True, []),
         (None, False, [broken]),
         (3, False, [broken]),
+        (4, False, [refused]),
     ]

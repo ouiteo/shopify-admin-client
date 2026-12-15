@@ -158,7 +158,7 @@ for result in parse_bulk_mutation_results([row async for row in client.bulk_resu
         print(rows[result["line_number"]], result["errors"])
 ```
 
-These wait for the operation to finish, for as long as `timeout` allows. With `wait=False` they return at once, and you can call `wait_for_bulk_operation` later or [let a webhook tell you](https://github.com/ouiteo/shopify-admin-client/blob/main/examples/webhooks.py). If you stop waiting for a query, it's canceled, so that it doesn't keep one of the five slots Shopify gives each app on a shop. A mutation is left to finish.
+These wait until the operation finishes, however long that takes: pass `timeout` in seconds to the methods that take it, or use `asyncio.timeout`. With `wait=False` they return at once, and you can call `wait_for_bulk_operation` later or [let a webhook tell you](https://github.com/ouiteo/shopify-admin-client/blob/main/examples/webhooks.py). If you stop waiting for a query, it's canceled, so it doesn't keep one of the five slots Shopify gives each app on a shop. A mutation is left to finish.
 
 ## Uploading files
 

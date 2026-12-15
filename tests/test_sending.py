@@ -268,6 +268,31 @@ async def test_a_refresh_that_fails_is_not_mistaken_for_the_request_failing(shop
             await client.mutate(DELETE)
 
 
+@pytest.mark.parametrize(("failure", "raised"), [(LookupError, LookupError), (ServerError, TokenExpiredError)])
+async def test_a_failed_refresh_is_shared_by_the_requests_waiting_for_it(
+    shopify: FakeShopify, failure: type[Exception], raised: type[Exception]
+) -> None:
+    calls = []
+
+    async def refresh(token: str) -> str:
+        calls.append(token)
+        await asyncio.sleep(0)
+        raise failure("no token today")
+
+    async def refuse(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(0)
+        return httpx.Response(401)
+
+    shopify.http.add_callback(refuse, url=URL, is_reusable=True)
+    async with ShopifyClient("shop", "stale", token_refresh_callback=refresh) as client:
+        found = await asyncio.gather(*[client.graphql(SHOP) for _ in range(5)], return_exceptions=True)
+        assert [type(error) for error in found] == [raised] * 5
+        assert len(calls) == 1
+        with pytest.raises(raised):  # a later request tries again
+            await client.graphql(SHOP)
+    assert len(calls) == 2
+
+
 async def test_the_shop_can_be_a_name_or_a_domain_but_nothing_else() -> None:
     for name in ("my-shop", " My-Shop.myshopify.com "):
         assert ShopifyClient(name, "token").shop_domain == "my-shop.myshopify.com"
@@ -295,6 +320,5 @@ async def test_only_the_shop_is_reached_through_the_proxy(monkeypatch: pytest.Mo
         real(self, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(httpx.AsyncClient, "__init__", record)
-    client = ShopifyClient("shop", "token", proxy="http://127.0.0.1:8080")
-    client._storage()
+    ShopifyClient("shop", "token", proxy="http://127.0.0.1:8080")
     assert proxies == ["http://127.0.0.1:8080", None]

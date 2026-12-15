@@ -1,11 +1,14 @@
+import asyncio
 import random
 import re
-from collections.abc import Generator
-from typing import Any
+from collections.abc import Awaitable, Callable, Generator
+from typing import Any, TypeVar
 
 import httpx
 
 from .exceptions import InvalidRequestError, RetryableError
+
+T = TypeVar("T")
 
 _SHOP_DOMAIN_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]*\.myshopify\.com")
 
@@ -59,3 +62,21 @@ def find_connection(data: Any) -> dict[str, Any] | None:
                 return value
         level = [child for value in level if isinstance(value, dict) for child in value.values()]
     return None
+
+
+async def retrying(call: Callable[[], Awaitable[T]], retries: int) -> T:
+    """Make a request that can safely be repeated, until it works or the retries run out."""
+    attempt = 0
+    while True:
+        try:
+            return await call()
+        except (RetryableError, httpx.TransportError) as error:
+            if attempt >= retries:
+                raise
+            await asyncio.sleep(retry_wait(attempt, error))
+            attempt += 1
+
+
+def user_errors(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """A mutation's errors, including any of another name such as ``mediaUserErrors``."""
+    return [error for key, found in payload.items() if key.lower().endswith("usererrors") for error in found or []]

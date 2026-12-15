@@ -4,6 +4,8 @@ from collections.abc import AsyncIterable, AsyncIterator, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, NotRequired, TypedDict
 
+from ._utils import user_errors
+
 BulkType = Literal["QUERY", "MUTATION"]
 
 
@@ -60,7 +62,7 @@ def parse_bulk_mutation_results(rows: Iterable[dict[str, Any]]) -> list[BulkMuta
         data: dict[str, Any] = row.get("data") or {}
         errors = list(row.get("errors") or [])
         for payload in data.values():
-            errors += (payload or {}).get("userErrors") or []
+            errors += user_errors(payload or {})
         result: BulkMutationResult = {"success": not errors, "errors": errors, "output": data}
         if "__lineNumber" in row:
             result["line_number"] = row["__lineNumber"]

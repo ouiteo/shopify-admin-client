@@ -123,7 +123,10 @@ class OutcomeUnknownError(ShopifyClientError):
 
 
 class BulkLimitError(ShopifyClientError):
-    """The app is already running as many bulk operations of this type on the shop as Shopify allows."""
+    """The app is already running as many bulk operations of this type on the shop as Shopify allows.
+
+    ``running_bulk_operations`` lists them.
+    """
 
 
 class BulkOperationError(ShopifyClientError):

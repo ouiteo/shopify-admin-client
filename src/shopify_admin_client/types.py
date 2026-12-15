@@ -349,7 +349,7 @@ class MetafieldInput(TypedDict):
     compareDigest: NotRequired[str | None]
 
 
-class MetafieldIdentifierInput(TypedDict):
+class MetafieldIdentifier(TypedDict):
     ownerId: str
     namespace: str
     key: str
@@ -404,12 +404,6 @@ class CompareAndSetResult(TypedDict):
 
     metafields: list[MetafieldResult] | None
     userErrors: list[dict[str, Any]]
-
-
-class DeletedMetafield(TypedDict):
-    ownerId: str
-    namespace: str
-    key: str
 
 
 class MetaobjectField(TypedDict):
@@ -467,11 +461,11 @@ class ShopifyqlColumn(TypedDict):
 
 
 class ShopifyqlResult(TypedDict):
-    """Tabular result from `ShopifyClient.run_shopifyql`.
+    """Tabular result from ``ShopifyClient.run_shopifyql``.
 
-    `rows` is a list of row dicts keyed by column name (e.g. `{"day": "2026-04-01",
-    "total_sales": "123.45"}`). Numeric metrics come back as strings — convert at
-    the call site.
+    ``rows`` is a list of row dicts keyed by column name (e.g. ``{"day": "2026-04-01",
+    "total_sales": "123.45"}``). Numeric metrics come back as strings, so convert
+    them yourself.
     """
 
     columns: list[ShopifyqlColumn]
