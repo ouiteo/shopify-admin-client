@@ -491,7 +491,7 @@ class JobResult(TypedDict, total=False):
 
 
 class MoveInput(TypedDict):
-    productId: str
+    id: str
     newPosition: str | int
 
 

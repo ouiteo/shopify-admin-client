@@ -944,62 +944,53 @@ def update_collection_mutation() -> Operation:
     )
 
 
-def collection_add_products_mutation() -> Operation:
+_COLLECTION_SOURCES = Field(
+    name="sources",
+    fields=[
+        "id",
+        InlineFragment(
+            type="CollectionConditionsSource",
+            fields=[
+                "shareable",
+                "targetType",
+                Field(name="inclusion", fields=[Field(name="conditions", fields=["id"])]),
+            ],
+        ),
+    ],
+)
+
+
+def collection_sources_query() -> Operation:
     return Operation(
-        type="mutation",
-        name="collectionAddProducts",
-        variables=[
-            Variable(name="id", type="ID!"),
-            Variable(name="productIds", type="[ID!]!"),
-        ],
+        type="query",
+        name="collectionSources",
+        variables=[Variable(name="id", type="ID!")],
         queries=[
             Query(
-                name="collectionAddProducts",
-                arguments=[
-                    Argument(name="id", value="$id"),
-                    Argument(name="productIds", value="$productIds"),
-                ],
-                fields=[
-                    Field(name="collection", fields=[Field(name="id")]),
-                    Field(
-                        name="userErrors",
-                        fields=[
-                            Field(name="field"),
-                            Field(name="message"),
-                        ],
-                    ),
-                ],
-            ),
+                name="collection",
+                arguments=[Argument(name="id", value="$id")],
+                fields=["id", _COLLECTION_SOURCES],
+            )
         ],
     )
 
 
-def collection_remove_products_mutation() -> Operation:
+def collection_update_sources_mutation() -> Operation:
+    """``collectionUpdate`` for changes to what is in a collection."""
     return Operation(
         type="mutation",
-        name="collectionRemoveProducts",
-        variables=[
-            Variable(name="id", type="ID!"),
-            Variable(name="productIds", type="[ID!]!"),
-        ],
+        name="collectionUpdateSources",
+        variables=[Variable(name="collection", type="CollectionUpdateInput!")],
         queries=[
             Query(
-                name="collectionRemoveProducts",
-                arguments=[
-                    Argument(name="id", value="$id"),
-                    Argument(name="productIds", value="$productIds"),
-                ],
+                name="collectionUpdate",
+                arguments=[Argument(name="collection", value="$collection")],
                 fields=[
-                    Field(name="job", fields=[Field(name="id")]),
-                    Field(
-                        name="userErrors",
-                        fields=[
-                            Field(name="field"),
-                            Field(name="message"),
-                        ],
-                    ),
+                    Field(name="collection", fields=["id", _COLLECTION_SOURCES]),
+                    Field(name="job", fields=["id"]),
+                    Field(name="userErrors", fields=["field", "message"]),
                 ],
-            ),
+            )
         ],
     )
 

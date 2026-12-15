@@ -41,9 +41,9 @@ from .queries import (
     bulk_operation_run_query,
     cancel_bulk_operation,
     cancel_subscription_query,
-    collection_add_products_mutation,
-    collection_remove_products_mutation,
     collection_reorder_products_mutation,
+    collection_sources_query,
+    collection_update_sources_mutation,
     create_manual_collection_mutation,
     create_subscription_query,
     delete_collection_query,
@@ -162,6 +162,7 @@ TokenRefreshCallback = Callable[[], Awaitable[str]]
 
 
 METAFIELD_SET_MAX_BATCH = 25
+COLLECTION_SELECTIONS_MAX_BATCH = 250
 METAFIELD_DELETE_MAX_BATCH = 250
 
 
@@ -207,6 +208,19 @@ def _token_grant_rejection_details(response: httpx.Response) -> tuple[str | None
             error_code = error_code or match.group(1)
             error_description = error_description or match.group(2).strip()
     return error_code, error_description
+
+
+def _own_sources(collection: dict[str, Any]) -> list[dict[str, Any]]:
+    """The sources that pick products for this collection alone. Other kinds have no ``shareable``."""
+    return [s for s in collection["sources"] if s.get("shareable") is False and s["targetType"] == "PRODUCTS"]
+
+
+def _hand_picked_source_id(sources: list[dict[str, Any]]) -> str | None:
+    return next((source["id"] for source in sources if not source["inclusion"]["conditions"]), None)
+
+
+def _selection_change(source_id: str, change: str, selections: list[dict[str, str]]) -> dict[str, Any]:
+    return {"sourcesToUpdate": [{"condition": {"id": source_id, "inclusion": {change: selections}}}]}
 
 
 class ShopifyClient:
@@ -1090,7 +1104,7 @@ class ShopifyClient:
             {"id": "gid://shopify/InventoryItem/9", "input": {"cost": "4.50"}}
 
         InventoryItem is a separate Shopify model from ProductVariant; cost
-        edits go through this method, variant-level edits (price, sku, …)
+        edits go through this method, variant-level edits (price, options, …)
         through ``product_variants_bulk_update``.
         """
         return await self.run_bulk_operation_mutation(inventory_item_update_mutation(), rows, key=None, wait=wait)
@@ -1105,7 +1119,7 @@ class ShopifyClient:
 
         Each row carries a ``productId`` and a list of variants for that product;
         each variant is a ``ProductVariantsBulkInput`` payload — any subset of:
-        ``id``, ``price``, ``compareAtPrice``, ``barcode``, ``sku``, ``taxable``,
+        ``id``, ``price``, ``compareAtPrice``, ``barcodes``, ``taxable``,
         ``inventoryPolicy``, ``optionValues``, etc. ``id`` is required per variant.
 
         Cost lives on InventoryItem, not Variant — use ``inventory_items_bulk_update``
@@ -1357,45 +1371,77 @@ class ShopifyClient:
             result = {**result, "job": payload["job"]}
         return result
 
-    async def add_products_to_collection(self, collection_id: str, product_ids: list[str]) -> dict[str, Any]:
-        """Add products to a collection.
+    async def add_products_to_collection(self, collection_id: str, product_ids: list[str]) -> list[JobResult]:
+        """Add products to a collection by hand.
 
-        Shopify has deprecated this mutation in favour of collection sources, but still serves it.
+        A collection holds the products of all its sources. These go into its own source of
+        hand-picked products, which is created if it doesn't have one. Sources with conditions, and
+        those shared between collections, are left alone.
 
         Args:
             collection_id: Collection GID (e.g. ``gid://shopify/Collection/123``).
             product_ids: List of Product GIDs to add.
 
         Returns:
-            The collection dict with ``id``.
+            The jobs Shopify started, which may still be running.
         """
-        query = collection_add_products_mutation()
-        response = await self.graphql(query, variables={"id": collection_id, "productIds": product_ids})
-        user_errors = response["data"]["collectionAddProducts"]["userErrors"]
-        if user_errors:
-            raise UserError(user_errors)
-        result: dict[str, Any] = response["data"]["collectionAddProducts"]["collection"]
-        return result
+        sources = await self._own_collection_sources(collection_id)
+        source_id = _hand_picked_source_id(sources)
+        jobs: list[JobResult] = []
+        for batch in chunker(product_ids, COLLECTION_SELECTIONS_MAX_BATCH):
+            selections = [{"productId": product_id} for product_id in batch]
+            if source_id:
+                change = _selection_change(source_id, "selectionsToAdd", selections)
+            else:
+                # Shopify refuses an empty source, so it's created with the first products.
+                source = {
+                    "title": "Selected products",
+                    "targetType": "PRODUCTS",
+                    "inclusion": {"selections": selections},
+                }
+                change = {"sourcesToCreate": [{"source": source}]}
+            payload = await self._update_collection_sources(collection_id, change)
+            source_id = source_id or _hand_picked_source_id(_own_sources(payload["collection"]))
+            if payload["job"]:
+                jobs.append(payload["job"])
+        return jobs
 
-    async def remove_products_from_collection(self, collection_id: str, product_ids: list[str]) -> JobResult:
-        """Remove products from a collection.
+    async def remove_products_from_collection(self, collection_id: str, product_ids: list[str]) -> list[JobResult]:
+        """Remove products that were added to a collection by hand.
 
-        Shopify has deprecated this mutation in favour of collection sources, but still serves it.
+        A product stays if a condition, or a source shared between collections, also includes it.
 
         Args:
             collection_id: Collection GID (e.g. ``gid://shopify/Collection/123``).
             product_ids: List of Product GIDs to remove.
 
         Returns:
-            The job result dict with ``id``.
+            The jobs Shopify started, which may still be running.
         """
-        query = collection_remove_products_mutation()
-        response = await self.graphql(query, variables={"id": collection_id, "productIds": product_ids})
-        user_errors = response["data"]["collectionRemoveProducts"]["userErrors"]
-        if user_errors:
-            raise UserError(user_errors)
-        job: JobResult = response["data"]["collectionRemoveProducts"]["job"]
-        return job
+        jobs: list[JobResult] = []
+        for source in await self._own_collection_sources(collection_id):
+            for batch in chunker(product_ids, COLLECTION_SELECTIONS_MAX_BATCH):
+                selections = [{"productId": product_id} for product_id in batch]
+                change = _selection_change(source["id"], "selectionsToRemove", selections)
+                payload = await self._update_collection_sources(collection_id, change)
+                if payload["job"]:
+                    jobs.append(payload["job"])
+        return jobs
+
+    async def _own_collection_sources(self, collection_id: str) -> list[dict[str, Any]]:
+        response = await self.graphql(collection_sources_query(), {"id": collection_id})
+        collection = response["data"]["collection"]
+        if collection is None:
+            raise UserError(f"There is no collection {collection_id}")
+        return _own_sources(collection)
+
+    async def _update_collection_sources(self, collection_id: str, change: dict[str, Any]) -> dict[str, Any]:
+        variables = {"collection": {"id": collection_id, **change}}
+        response = await self.graphql(collection_update_sources_mutation(), variables)
+        payload: dict[str, Any] = response["data"]["collectionUpdate"]
+        if payload["userErrors"]:
+            raise UserError(payload["userErrors"])
+        return payload
 
     async def delete_collection(self, collection_id: str) -> str:
         query = delete_collection_query()
