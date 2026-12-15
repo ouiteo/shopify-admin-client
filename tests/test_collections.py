@@ -73,6 +73,43 @@ async def test_products_are_removed_from_every_source_of_its_own(httpx_mock: HTT
     ]
 
 
+def picked(httpx_mock: HTTPXMock, *product_ids: str, more: bool = False) -> None:
+    nodes = [{"product": {"id": product_id}} for product_id in product_ids]
+    selections = {"nodes": nodes, "pageInfo": {"hasNextPage": more}}
+    httpx_mock.add_response(json={"data": {"node": {"inclusion": {"selections": selections}}}})
+
+
+async def test_a_source_is_deleted_instead_of_emptied(httpx_mock: HTTPXMock, client: ShopifyClient) -> None:
+    sources(httpx_mock, HAND_PICKED)
+    updated(httpx_mock, error="A source must have at least one product")
+    picked(httpx_mock, "1", "2")
+    updated(httpx_mock, job="job")
+    # The second batch has no source left to change.
+    products = [str(number) for number in range(251)]
+    assert await client.remove_products_from_collection("c", products) == [{"id": "job"}]
+    assert changes(httpx_mock)[1:] == [{"id": "c", "sourcesToDelete": ["picked"]}]
+
+
+@pytest.mark.parametrize(("found", "more"), [(["1", "2"], False), (["1"], True)])
+async def test_a_source_with_other_products_is_kept(
+    httpx_mock: HTTPXMock, client: ShopifyClient, found: list[str], more: bool
+) -> None:
+    sources(httpx_mock, HAND_PICKED)
+    updated(httpx_mock, error="Not allowed")
+    picked(httpx_mock, *found, more=more)
+    with pytest.raises(UserError, match="Not allowed"):
+        await client.remove_products_from_collection("c", ["1"])
+    assert len(changes(httpx_mock)) == 1
+
+
+async def test_a_source_with_conditions_is_never_deleted(httpx_mock: HTTPXMock, client: ShopifyClient) -> None:
+    sources(httpx_mock, CONDITIONS)
+    updated(httpx_mock, error="Not allowed")
+    with pytest.raises(UserError, match="Not allowed"):
+        await client.remove_products_from_collection("c", ["1"])
+    assert len(changes(httpx_mock)) == 1
+
+
 async def test_refused_changes_raise(httpx_mock: HTTPXMock, client: ShopifyClient) -> None:
     sources(httpx_mock, HAND_PICKED)
     updated(httpx_mock, error="Product not found")

@@ -975,6 +975,34 @@ def collection_sources_query() -> Operation:
     )
 
 
+def collection_source_selections_query() -> Operation:
+    """The first 250 products picked by hand in a collection source."""
+    selections = Field(
+        name="selections",
+        arguments=[Argument(name="first", value=250)],
+        fields=[
+            Field(name="nodes", fields=[Field(name="product", fields=["id"])]),
+            Field(name="pageInfo", fields=["hasNextPage"]),
+        ],
+    )
+    return Operation(
+        type="query",
+        name="collectionSourceSelections",
+        variables=[Variable(name="id", type="ID!")],
+        queries=[
+            Query(
+                name="node",
+                arguments=[Argument(name="id", value="$id")],
+                fields=[
+                    InlineFragment(
+                        type="CollectionConditionsSource", fields=[Field(name="inclusion", fields=[selections])]
+                    )
+                ],
+            )
+        ],
+    )
+
+
 def collection_update_sources_mutation() -> Operation:
     """``collectionUpdate`` for changes to what is in a collection."""
     return Operation(

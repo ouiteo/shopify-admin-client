@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from shopify_admin_client import Argument, Field, Operation, Query, ShopifyClient, Variable, shopifyql
-from shopify_admin_client.exceptions import MissingScopeError, ShopifyQLUnavailableError
+from shopify_admin_client.exceptions import MissingScopeError, QueryError, ShopifyQLUnavailableError
 from shopify_admin_client.types import (
     BulkOperation,
     MetafieldIdentifierInput,
@@ -118,7 +118,12 @@ async def test_shop(client: ShopifyClient) -> None:
 
 @pytest.mark.parametrize("entity", list(ShopifyEntityCounts))
 async def test_counts(client: ShopifyClient, entity: ShopifyEntityCounts) -> None:
-    assert await client.get_entity_count(entity) >= 0
+    try:
+        assert await client.get_entity_count(entity) >= 0
+    except QueryError as error:
+        if "ACCESS_DENIED" not in str(error):
+            raise
+        pytest.skip(str(error))
 
 
 async def test_shopifyql(client: ShopifyClient) -> None:
@@ -230,7 +235,7 @@ async def test_metafields(client: ShopifyClient, products: list[dict[str, Any]])
 
 
 async def test_metaobjects(client: ShopifyClient) -> None:
-    type_ = RUN.replace("-", "_")
+    type_ = f"$app:{RUN.replace('-', '_')}"  # an app needs no scopes for its own types
     definition = {"type": type_, "fieldDefinitions": [{"key": "name", "type": "single_line_text_field"}]}
     made = await mutate(
         client,
@@ -301,6 +306,11 @@ async def test_collections(client: ShopifyClient, products: list[dict[str, Any]]
         copy = (await client.duplicate_collection(collection, f"{RUN} copy"))["id"]
         made.append(copy)
         await eventually(lambda: members(client, copy), [third])
+
+        await client.remove_products_from_collection(collection, [third])
+        await eventually(lambda: members(client, collection), [])
+        await client.add_products_to_collection(collection, [second])
+        await eventually(lambda: members(client, collection), [second])
     finally:
         for collection_id in made:
             await client.delete_collection(collection_id)

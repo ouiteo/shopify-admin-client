@@ -42,6 +42,7 @@ from .queries import (
     cancel_bulk_operation,
     cancel_subscription_query,
     collection_reorder_products_mutation,
+    collection_source_selections_query,
     collection_sources_query,
     collection_update_sources_mutation,
     create_manual_collection_mutation,
@@ -1410,6 +1411,7 @@ class ShopifyClient:
         """Remove products that were added to a collection by hand.
 
         A product stays if a condition, or a source shared between collections, also includes it.
+        A source left with nothing in it is deleted.
 
         Args:
             collection_id: Collection GID (e.g. ``gid://shopify/Collection/123``).
@@ -1423,10 +1425,28 @@ class ShopifyClient:
             for batch in chunker(product_ids, COLLECTION_SELECTIONS_MAX_BATCH):
                 selections = [{"productId": product_id} for product_id in batch]
                 change = _selection_change(source["id"], "selectionsToRemove", selections)
-                payload = await self._update_collection_sources(collection_id, change)
+                try:
+                    payload = await self._update_collection_sources(collection_id, change)
+                except UserError:
+                    # Shopify refuses to empty a source, with no error code to tell that from other refusals.
+                    if source["inclusion"]["conditions"] or not await self._picks_only(source["id"], batch):
+                        raise
+                    change = {"sourcesToDelete": [source["id"]]}
+                    payload = await self._update_collection_sources(collection_id, change)
                 if payload["job"]:
                     jobs.append(payload["job"])
+                if "sourcesToDelete" in change:
+                    break
         return jobs
+
+    async def _picks_only(self, source_id: str, product_ids: list[str]) -> bool:
+        """Whether every product picked by hand in a source is in this batch."""
+        response = await self.graphql(collection_source_selections_query(), {"id": source_id})
+        selections = response["data"]["node"]["inclusion"]["selections"]
+        # A batch is no bigger than a page, so a second page always holds something else.
+        if selections["pageInfo"]["hasNextPage"]:
+            return False
+        return {node["product"]["id"] for node in selections["nodes"]} <= set(product_ids)
 
     async def _own_collection_sources(self, collection_id: str) -> list[dict[str, Any]]:
         response = await self.graphql(collection_sources_query(), {"id": collection_id})

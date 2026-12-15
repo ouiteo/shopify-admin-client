@@ -20,7 +20,7 @@ make schema   # check every query against the schema Shopify publishes
 SHOP=my-dev-shop TOKEN=shpat_... make live
 ```
 
-The token needs read and write scopes for products, inventory, publications, metaobjects, metaobject definitions and online store navigation, and read scopes for whatever else the counts cover. Creating app subscriptions, OAuth and submitting a redirect import aren't covered.
+The token needs read and write scopes for products, inventory, publications and online store navigation. Counts it has no scope for are skipped. Creating app subscriptions, OAuth and submitting a redirect import aren't covered.
 
 ## What belongs here
 
