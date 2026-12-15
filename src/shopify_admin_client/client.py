@@ -259,9 +259,10 @@ class ShopifyClient:
     async def _refresh_token(self, callback: TokenRefreshCallback, rejected: str) -> None:
         """Replace a rejected token, once however many requests it was rejected for."""
         async with self._refresh_lock:
-            if self.access_token == rejected:
-                self.access_token = await callback()
-                self.session.headers["X-Shopify-Access-Token"] = self.access_token
+            if self.access_token != rejected:
+                return
+            self.access_token = await callback()
+            self.session.headers["X-Shopify-Access-Token"] = self.access_token
 
     @staticmethod
     def generate_redirect_url(client_id: str, scopes: list[str], store: str, state: str, redirect_uri: str) -> str:
