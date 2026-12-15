@@ -6,7 +6,7 @@ from . import auth, queries, shopifyql, types
 from .auth import Token
 from .building import FieldsT, FieldT, edges, literal, with_fields
 from .bulk import BulkMutationResult, BulkOperation, iterate_nested, nest_rows, parse_bulk_mutation_results
-from .client import SHOPIFY_ADMIN_API_VERSION, ShopifyClient
+from .client import METAFIELDS_SET_LIMIT, SHOPIFY_ADMIN_API_VERSION, ShopifyClient
 from .exceptions import (
     AccessDeniedError,
     BulkLimitError,
@@ -28,6 +28,7 @@ from .exceptions import (
 from .types import ShopifyEntityCounts, ShopifyWebhookTopic, StagedUpload
 
 __all__ = [
+    "METAFIELDS_SET_LIMIT",
     "SHOPIFY_ADMIN_API_VERSION",
     "AccessDeniedError",
     "Argument",

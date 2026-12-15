@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncIterable, AsyncIterator, Iterable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Literal, NotRequired, TypedDict
 
 from ._utils import user_errors
@@ -25,6 +26,7 @@ class BulkOperation:
     object_count: int = 0
     url: str | None = None
     partial_data_url: str | None = None
+    completed_at: datetime | None = None
 
     @property
     def finished(self) -> bool:
@@ -40,6 +42,7 @@ class BulkOperation:
             object_count=int(node["objectCount"]),
             url=node["url"],
             partial_data_url=node["partialDataUrl"],
+            completed_at=datetime.fromisoformat(node["completedAt"]) if node["completedAt"] else None,
         )
 
 

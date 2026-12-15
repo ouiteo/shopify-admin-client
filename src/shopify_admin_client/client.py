@@ -85,6 +85,7 @@ TokenRefreshCallback = Callable[[str], Awaitable[str]]
 # These happen before a request is sent, so even a mutation can safely be sent again.
 NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
 
+# Also how many metafields each row of metafields_bulk_set holds, for matching results to what was sent.
 METAFIELDS_SET_LIMIT = 25
 INPUT_LIMIT = 250
 
