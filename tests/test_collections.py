@@ -119,5 +119,5 @@ async def test_refused_changes_raise(httpx_mock: HTTPXMock, client: ShopifyClien
 
 async def test_missing_collection_raises(httpx_mock: HTTPXMock, client: ShopifyClient) -> None:
     httpx_mock.add_response(json={"data": {"collection": None}})
-    with pytest.raises(UserError, match="no collection"):
+    with pytest.raises(ValueError, match="no collection"):
         await client.remove_products_from_collection("c", ["1"])

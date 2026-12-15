@@ -1,52 +1,91 @@
+import asyncio
 import json
-import os
 import re
-from pathlib import Path
+from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
 import pytest
 from pytest_httpx import HTTPXMock
 
-FIXTURES_DIR = Path(__file__).parent / "fixtures"
+from shopify_admin_client import ShopifyClient
+
+URL = "https://shop.myshopify.com/admin/api/2026-10/graphql.json"
 
 
-def json_fixture(file_name: str) -> dict[str, Any]:
-    data: dict[str, Any] = json.loads((FIXTURES_DIR / file_name).read_text())
-    return data
+class FakeShopify:
+    """Stands in for Shopify over HTTP. It gives its answers in order, and keeps what it was sent."""
+
+    def __init__(self, httpx_mock: HTTPXMock) -> None:
+        self.http = httpx_mock
+
+    def data(self, **data: Any) -> None:
+        self.http.add_response(url=URL, json={"data": data})
+
+    def mutation(self, name: str, *user_errors: dict[str, Any], **payload: Any) -> None:
+        self.data(**{name: {**payload, "userErrors": list(user_errors)}})
+
+    def errors(self, *codes: str, data: Any = None, **extensions: Any) -> None:
+        errors = [{"message": f"it was {code}", "extensions": {"code": code}} for code in codes]
+        self.http.add_response(url=URL, json={"data": data, "errors": errors, "extensions": extensions})
+
+    def status(self, status: int, text: str = "", **headers: str) -> None:
+        self.http.add_response(url=URL, status_code=status, text=text, headers=headers)
+
+    def fails(self, error: type[httpx.TransportError]) -> None:
+        self.http.add_exception(error("the network"), url=URL)
+
+    def bulk(self, name: str = "node", **state: Any) -> None:
+        """A bulk operation, as polling finds it or, given a mutation's name, as submitting returns it."""
+        node = {
+            "id": "gid://shopify/BulkOperation/1",
+            "type": "QUERY",
+            "status": "COMPLETED",
+            "errorCode": None,
+            "objectCount": "1",
+            "url": None,
+            "partialDataUrl": None,
+            **state,
+        }
+        if name == "node":
+            self.data(node=node)
+        else:
+            self.mutation(name, bulkOperation=node)
+
+    @property
+    def bodies(self) -> list[dict[str, Any]]:
+        return [json.loads(request.content) for request in self.http.get_requests(url=URL)]
+
+    @property
+    def sent(self) -> list[tuple[str, dict[str, Any]]]:
+        """The name and variables of each operation, in order."""
+        found = []
+        for body in self.bodies:
+            name = re.match(r"(?:query|mutation)\s+(\w+)", body["query"])
+            found.append((name[1] if name else "", body["variables"]))
+        return found
 
 
 @pytest.fixture
-def mock_shopify_api(httpx_mock: HTTPXMock) -> dict[str, Any]:
-    """
-    Mock out Shopify graphql responses using the dictionary returned from this fixture, works with queries or mutations.
+def shopify(httpx_mock: HTTPXMock) -> FakeShopify:
+    return FakeShopify(httpx_mock)
 
-    Usage:
 
-    def my_test(mock_shopify_api: dict[str, dict[str, Any]]):
-        mock_shopify_api["shopName"] = {"data": {"shop": {"name": "Test Store 1"}}}
-        response = client.execute("query shopName{ shop { name	} }")
+@pytest.fixture
+async def client() -> AsyncIterator[ShopifyClient]:
+    async with ShopifyClient("shop", "token") as client:
+        yield client
 
-        assert response == {"data": {"shop": {"name": "Test Store 1"}}}
 
-    """
-    responses: dict[str, Any] = {}
+@pytest.fixture(autouse=True)
+def waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The waits asked for, none of which happen."""
+    asked: list[float] = []
+    sleep = asyncio.sleep
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        query_name_matches = re.search(r"(?:query|mutation)\s+(\w+)", request.content.decode())
-        if not query_name_matches:
-            raise ValueError("Could not find query name in request, please use query/mutation <name>{...}")
+    async def skip(seconds: float) -> None:
+        asked.append(seconds)
+        await sleep(0)
 
-        query_name = query_name_matches.group(1)
-        if query_name not in responses:
-            current_test = os.getenv("PYTEST_CURRENT_TEST", "unknown")
-            raise ValueError(f"Test: {current_test} -> Response not mocked out for {query_name}")
-
-        data = responses[query_name]
-        status = data.get("error", {}).get("status") if data.get("error", {}).get("status") else 200
-        return httpx.Response(status, json=data)
-
-    pattern = re.compile(r"https://.*.myshopify.com/.*")
-    httpx_mock.add_callback(handler, url=pattern, is_reusable=True)
-
-    return responses
+    monkeypatch.setattr(asyncio, "sleep", skip)
+    return asked

@@ -2,13 +2,6 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Literal, NotRequired, TypedDict
 
-import httpx
-from graphql_query import Field, Fragment, InlineFragment
-from pydantic import BaseModel
-
-FieldT = str | Field | InlineFragment | Fragment
-FieldsT = list[FieldT]
-
 
 class ShopifyWebhookTopic(StrEnum):
     APP_PURCHASES_ONE_TIME_UPDATE = "APP_PURCHASES_ONE_TIME_UPDATE"
@@ -316,91 +309,57 @@ MetafieldOwnerType = Literal[
 ]
 
 
-class ShopifyResource(StrEnum):
-    COLLECTION_IMAGE = "COLLECTION_IMAGE"
-    URL_REDIRECT_IMPORT = "URL_REDIRECT_IMPORT"
-    ORDERS = "orders"
-    BULK_MUTATION_VARIABLES = "BULK_MUTATION_VARIABLES"
-
-
-class MimeType(StrEnum):
-    TEXT_CSV = "text/csv"
-    TEXT_JSONL = "text/jsonl"
-    IMAGE_JPEG = "image/jpeg"
-    IMAGE_JPG = "image/jpg"
-    IMAGE_PNG = "image/png"
-
-
-class HttpMethod(StrEnum):
-    PUT = "PUT"
-    POST = "POST"
+UploadResource = Literal[
+    "BULK_MUTATION_VARIABLES",
+    "COLLECTION_IMAGE",
+    "DISPUTE_FILE_UPLOAD",
+    "FILE",
+    "IMAGE",
+    "MODEL_3D",
+    "RETURN_LABEL",
+    "URL_REDIRECT_IMPORT",
+    "VIDEO",
+]
 
 
 @dataclass(frozen=True)
-class BulkOperation:
-    """A submitted bulk operation.
+class StagedUpload:
+    """A file uploaded for Shopify to read.
 
-    ``url`` is where to download the results. It's None until the operation completes, and stays
-    None if it completed with no results.
+    ``resource_url`` is what mutations such as ``fileCreate`` take as ``originalSource``. ``path`` is what
+    ``bulkOperationRunMutation`` takes as ``stagedUploadPath``.
     """
 
-    id: str
-    url: httpx.URL | None = None
+    resource_url: str
+    path: str
 
 
-class BulkMutationResultRow(TypedDict):
-    """One row of normalised output from a Shopify bulk mutation result JSONL.
+class MetafieldInput(TypedDict):
+    """``type`` is needed when the metafield has no definition.
 
-    Shopify returns either ``{"data": {"<mutation>": {...userErrors, ...result}}}``
-    or ``{"data": null, "errors": [...]}`` per row, plus a ``__lineNumber``
-    correlating back to the input row. Result rows are NOT guaranteed to be
-    in input order — ``line_number`` is the only reliable correlation key.
+    Leave ``compareDigest`` out to overwrite whatever is there. Set it to the digest you read to write only
+    if nothing has changed since, or to None to write only if there is no value yet.
     """
 
-    line_number: NotRequired[int]
-    success: bool
-    errors: list[dict[str, Any]]
-    output: dict[str, Any]
-
-
-class MetafieldInput(BaseModel):
     ownerId: str
     namespace: str
     key: str
     value: str
-    type: str = "single_line_text_field"
-    # Tri-state, so it must be omitted from the payload unless explicitly set: unset =
-    # overwrite, None = claim-only-if-absent (CAS), digest = set-only-if-unchanged.
-    compareDigest: str | None = None
+    type: NotRequired[str]
+    compareDigest: NotRequired[str | None]
 
 
-class MetafieldIdentifierInput(BaseModel):
+class MetafieldIdentifierInput(TypedDict):
     ownerId: str
     namespace: str
     key: str
 
 
-class ChargeData(BaseModel):
-    plan_name: str
-    price: float
-    return_url: str
-    test: bool
-    trial_days: int
-    charge_type: Literal["ANNUAL", "EVERY_30_DAYS"]
-    discount: float | None = None
-    currency: str = "USD"
+class SubscriptionCreated(TypedDict):
+    """Send the merchant to ``confirmationUrl``. The subscription starts once they approve it."""
 
-
-class ShopInfoResult(TypedDict):
-    id: int
-    name: str
-    email: str
-    shop_owner: str
-    currency: str
-    iana_timezone: str
-    phone: str | None
-    is_dev_store: bool
-    plan_name: str
+    id: str
+    confirmationUrl: str
 
 
 class WebhookSubscriptionResult(TypedDict):
@@ -464,27 +423,6 @@ class MetaobjectResult(TypedDict):
     fields: list[MetaobjectField]
 
 
-class SubscriptionMoney(TypedDict):
-    amount: str
-    currencyCode: str
-
-
-class SubscriptionDiscount(TypedDict):
-    remainingDurationInIntervals: int | None
-    priceAfterDiscount: SubscriptionMoney
-
-
-class SubscriptionResult(TypedDict, total=False):
-    id: str
-    name: str
-    status: str
-    test: bool
-    price: float
-    interval: str
-    recurring_price: SubscriptionMoney
-    discount: SubscriptionDiscount | None
-
-
 class JobResult(TypedDict, total=False):
     id: str
     done: bool
@@ -538,13 +476,3 @@ class ShopifyqlResult(TypedDict):
 
     columns: list[ShopifyqlColumn]
     rows: list[dict[str, Any]]
-
-
-class AccessTokenResponse(TypedDict, total=False):
-    """Shopify's token endpoint response; lifetimes are in seconds."""
-
-    access_token: str
-    scope: str
-    expires_in: int
-    refresh_token: str
-    refresh_token_expires_in: int

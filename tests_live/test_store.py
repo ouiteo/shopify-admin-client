@@ -4,6 +4,7 @@ Each test makes what it needs, named after this run, and deletes it afterwards.
 """
 
 import asyncio
+import base64
 import os
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -11,25 +12,41 @@ from typing import Any
 
 import pytest
 
-from shopify_admin_client import Argument, Field, Operation, Query, ShopifyClient, Variable, shopifyql
-from shopify_admin_client.exceptions import MissingScopeError, QueryError, ShopifyQLUnavailableError
-from shopify_admin_client.types import (
+from shopify_admin_client import (
+    AccessDeniedError,
+    Argument,
     BulkOperation,
-    MetafieldIdentifierInput,
-    MetafieldInput,
+    BulkOperationError,
+    Field,
+    FieldT,
+    InlineFragment,
+    Operation,
+    Query,
+    ShopifyClient,
     ShopifyEntityCounts,
     ShopifyWebhookTopic,
+    UserError,
+    Variable,
+    edges,
+    iterate_nested,
+    parse_bulk_mutation_results,
+    queries,
+    shopifyql,
+    with_fields,
 )
-from shopify_admin_client.utils import parse_bulk_mutation_results, wrap_edges
+from shopify_admin_client.types import MetafieldIdentifierInput, MetafieldInput
 
 RUN = f"client-test-{uuid.uuid4().hex[:8]}"
+PIXEL = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+)
 
 
 @pytest.fixture
 async def client() -> AsyncIterator[ShopifyClient]:
-    async with ShopifyClient(os.environ["SHOP"], os.environ["TOKEN"]) as client:
+    async with ShopifyClient(os.environ["SHOP"], os.environ["TOKEN"], proxy=os.environ.get("SHOPIFY_PROXY")) as client:
         # These tests write, so they never run on a store that sells anything.
-        if not (await client.get_shop_info())["is_dev_store"]:
+        if not (await client.get_shop())["plan"]["partnerDevelopment"]:
             pytest.exit("SHOP isn't a development store", returncode=1)
         yield client
 
@@ -48,9 +65,7 @@ async def mutate(client: ShopifyClient, name: str, argument: str, type_: str, va
             )
         ],
     )
-    payload = (await client.graphql(operation, {"value": value}))["data"][name]
-    assert not payload["userErrors"], payload["userErrors"]
-    return payload
+    return await client.mutate(operation, {"value": value})
 
 
 @pytest.fixture
@@ -105,13 +120,12 @@ async def eventually(check: Callable[[], Awaitable[Any]], expected: Any) -> None
 
 
 async def succeeded(client: ShopifyClient, operation: BulkOperation) -> None:
-    assert operation.url
-    results = parse_bulk_mutation_results(await client.download_bulk_jsonl(operation.url))
+    results = parse_bulk_mutation_results([row async for row in client.bulk_results(operation)])
     assert results and all(result["success"] for result in results), results
 
 
 async def test_shop(client: ShopifyClient) -> None:
-    assert (await client.get_shop_info())["id"]
+    assert (await client.get_shop(["taxesIncluded"])).keys() >= {"id", "taxesIncluded"}
     assert await client.list_access_scopes()
     await client.list_active_subscriptions()
 
@@ -120,16 +134,14 @@ async def test_shop(client: ShopifyClient) -> None:
 async def test_counts(client: ShopifyClient, entity: ShopifyEntityCounts) -> None:
     try:
         assert await client.get_entity_count(entity) >= 0
-    except QueryError as error:
-        if "ACCESS_DENIED" not in str(error):
-            raise
+    except AccessDeniedError as error:
         pytest.skip(str(error))
 
 
 async def test_shopifyql(client: ShopifyClient) -> None:
     try:
         result = await client.run_shopifyql(shopifyql.top_products_query(days=30, limit=5))
-    except (MissingScopeError, ShopifyQLUnavailableError) as error:
+    except AccessDeniedError as error:
         pytest.skip(str(error))
     assert result["columns"]
 
@@ -141,9 +153,63 @@ async def test_fetch(client: ShopifyClient, products: list[dict[str, Any]]) -> N
         return {product["id"] for product in await client.fetch("products", ["id"], query=RUN, page_size=2)}
 
     await eventually(found, ids)
-    rows = await client.fetch_bulk("products", ["id", Field(name="variants", fields=wrap_edges(["id"]))], query=RUN)
-    assert {row["id"] for row in rows if "__parentId" not in row} == ids
-    assert sum("__parentId" in row for row in rows) == 4
+
+
+async def test_bulk_reads(client: ShopifyClient, products: list[dict[str, Any]]) -> None:
+    """Children of two types and grandchildren, joined in memory and then a parent at a time."""
+    product_id = products[0]["id"]
+    await client.set_metafields(
+        [{"ownerId": product_id, "namespace": "$app", "key": "note", "value": "b", "type": "single_line_text_field"}]
+    )
+    levels = edges("inventoryLevels", ["id", "__typename"])
+    item = Field(name="inventoryItem", fields=["id", levels])
+    fields: list[FieldT] = ["id", edges("variants", ["id", item]), edges("metafields", ["id", "value"])]
+    children = {"ProductVariant": "variants", "Metafield": "metafields", "InventoryLevel": "levels"}
+
+    def shape(found: list[dict[str, Any]]) -> dict[str, tuple[int, int]]:
+        return {p["id"]: (len(p.get("variants", [])), len(p.get("metafields", []))) for p in found}
+
+    expected = {product["id"]: (len(product["variants"]["nodes"]), 0) for product in products}
+    expected[product_id] = (2, 1)
+
+    async def found() -> dict[str, tuple[int, int]]:
+        return shape(await client.fetch_bulk("products", fields, query=RUN, children=children))
+
+    await eventually(found, expected)
+    operation = await client.run_bulk_operation_query(queries.bulk("products", fields, query=RUN), group_objects=True)
+    assert operation.object_count >= 8
+    assert shape([p async for p in iterate_nested(client.bulk_results(operation), children)]) == expected
+
+
+async def test_errors(client: ShopifyClient, products: list[dict[str, Any]]) -> None:
+    with pytest.raises(UserError):
+        await client.tags_add("gid://shopify/Product/1", ["a"])
+    with pytest.raises(UserError):
+        await client.run_bulk_operation_query("{ nonsense }")
+    extended = with_fields(queries.page("products", ["id"], search=True), "products.nodes", ["title"])
+    nodes = [node async for node in client.paginate(extended, {"query": RUN}, limit=1)]
+    assert not nodes or nodes[0]["title"].startswith(RUN)
+
+
+async def test_staged_upload(client: ShopifyClient, products: list[dict[str, Any]]) -> None:
+    upload = await client.staged_upload("IMAGE", "pixel.png", PIXEL, "image/png")
+    media = [{"originalSource": upload.resource_url, "mediaContentType": "IMAGE", "alt": RUN}]
+    await client.mutate(
+        """mutation AddMedia($product: ProductUpdateInput!, $media: [CreateMediaInput!]) {
+          productUpdate(product: $product, media: $media) { userErrors { field message } }
+        }""",
+        {"product": {"id": products[0]["id"]}, "media": media},
+    )
+    image = InlineFragment(type="MediaImage", fields=["status", "alt"])
+    nodes = Field(
+        name="media", arguments=[Argument(name="first", value=1)], fields=[Field(name="nodes", fields=[image])]
+    )
+
+    async def found() -> list[dict[str, Any]]:
+        product = await read(client, products[0]["id"], "product", [nodes])
+        return list(product["media"]["nodes"])
+
+    await eventually(found, [{"status": "READY", "alt": RUN}])
 
 
 async def test_tags(client: ShopifyClient, products: list[dict[str, Any]]) -> None:
@@ -186,7 +252,10 @@ async def test_products_and_variants(client: ShopifyClient, products: list[dict[
 
 async def test_publishing(client: ShopifyClient, products: list[dict[str, Any]]) -> None:
     """The products are drafts, so publishing them doesn't show them to anyone."""
-    publications = await client.fetch("publications", ["id"], limit=1)
+    try:
+        publications = await client.fetch("publications", ["id"], limit=1)
+    except AccessDeniedError as error:
+        pytest.skip(str(error))
     if not publications:
         pytest.skip("The store has no publications")
     rows = [{"id": products[0]["id"], "input": [{"publicationId": publications[0]["id"]}]}]
@@ -201,7 +270,7 @@ async def test_metafields(client: ShopifyClient, products: list[dict[str, Any]])
         {"name": RUN, "namespace": namespace, "key": "note", "type": "single_line_text_field", "ownerType": "PRODUCT"}
     )
     try:
-        assert await client.get_metafield_definitions("PRODUCT", namespace) == [definition]
+        assert await client.get_metafield_definitions("PRODUCT", namespace=namespace) == [definition]
 
         note = MetafieldInput(ownerId=owner, namespace=namespace, key="note", value="a")
         [written] = await client.set_metafields([note])
@@ -213,20 +282,18 @@ async def test_metafields(client: ShopifyClient, products: list[dict[str, Any]])
         assert not (await client.compare_and_set_metafields([fresh]))["userErrors"]
 
         many = [
-            MetafieldInput(ownerId=product["id"], namespace=namespace, key=f"key_{number}", value=str(number))
+            MetafieldInput(
+                ownerId=product["id"],
+                namespace=namespace,
+                key=f"key_{number}",
+                value=str(number),
+                type="number_integer",
+            )
             for product in products
             for number in range(10)
         ]
         assert len(await client.set_metafields(many)) == 30
         await succeeded(client, await client.metafields_bulk_set(many))
-
-        async def found() -> bool:
-            nodes = await client.find_products_by_metafield(query=RUN, namespace=namespace, key="note")
-            return {"id": owner, "value": "b"} in nodes
-
-        await eventually(found, True)
-        rows = await client.find_products_by_metafield(query=RUN, namespace=namespace, key="note", bulk=True)
-        assert {"id": owner, "value": "b"} in rows
 
         gone = [MetafieldIdentifierInput(ownerId=owner, namespace=namespace, key=key) for key in ("note", "missing")]
         assert len(await client.delete_metafields(gone)) == 1
@@ -278,10 +345,16 @@ async def test_redirect_import(client: ShopifyClient) -> None:
 
 
 async def test_cancel_bulk_operation(client: ShopifyClient) -> None:
-    operation = await client.run_bulk_operation_query(Query(name="products", fields=wrap_edges(["id"])), wait=False)
+    query = queries.bulk("products", ["id", edges("variants", ["id", "title"])])
+    operation = await client.run_bulk_operation_query(query, wait=False)
+    await client.running_bulk_operations("QUERY")  # the search index may not have it yet
     await client.cancel_bulk_operation(operation.id)
-    node = await client.get_bulk_operation_by_id(operation.id)
-    assert node and node["id"] == operation.id
+    try:
+        ended = await client.wait_for_bulk_operation(operation.id, timeout=60)
+    except BulkOperationError as error:
+        assert error.operation
+        ended = error.operation
+    assert ended.finished
 
 
 async def test_collections(client: ShopifyClient, products: list[dict[str, Any]]) -> None:

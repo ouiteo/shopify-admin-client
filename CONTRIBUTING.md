@@ -20,7 +20,11 @@ make schema   # check every query against the schema Shopify publishes
 SHOP=my-dev-shop TOKEN=shpat_... make live
 ```
 
-The token needs read and write scopes for products, inventory, publications and online store navigation. Counts it has no scope for are skipped. Creating app subscriptions, OAuth and submitting a redirect import aren't covered.
+The token needs read and write scopes for products, inventory, publications and online store navigation. Counts it has no scope for are skipped. Set `SHOPIFY_PROXY` if the store has to be reached through a proxy. Creating app subscriptions, getting tokens and submitting a redirect import aren't covered.
+
+## Adding a method
+
+Put its query in `queries.py`, built from fields, and `make schema` picks it up. Send mutations with `mutate`, and pass `idempotent=True` only if running it twice leaves the store as running it once would. Tests go through `FakeShopify` in `tests/conftest.py`, which answers over HTTP, so they cover what's really sent.
 
 ## What belongs here
 
