@@ -1,124 +1,141 @@
-from typing import Any
+"""Everything this package raises. Connection failures also come through from httpx, as ``httpx.TransportError``."""
+
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .bulk import BulkOperation
 
 
 class ShopifyClientError(Exception):
-    """Base for all shopify-client custom exceptions."""
+    """Base for every error in this package."""
 
 
-class QueryError(ShopifyClientError):
-    """Shopify rejected the query, or returned errors instead of data."""
+class ResponseError(ShopifyClientError):
+    """Shopify answered with an HTTP error."""
+
+    def __init__(self, message: str, *, status_code: int, body: str = "") -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.body = body
 
 
-class UserError(QueryError, ValueError):
-    """A mutation returned ``userErrors``: the input was understood but refused."""
+class ShopUnavailableError(ResponseError):
+    """The shop is frozen (402), locked (423) or doesn't exist (404). This can be temporary."""
 
 
-class BulkOperationError(ShopifyClientError, ValueError):
-    """A bulk operation failed, vanished, or didn't finish in time."""
+class ForbiddenError(ResponseError):
+    """Shopify refused the request with a 403, for instance because of an app's IP allowlist."""
 
 
-class RetriableException(ShopifyClientError):
-    pass
+class TokenExpiredError(ShopifyClientError):
+    """Shopify no longer accepts the access token, so refresh it or ask the store to authorize the app again."""
 
 
-class BulkQueryInProgress(ShopifyClientError):
-    pass
-
-
-class BulkMutationInProgress(BulkQueryInProgress):
-    pass
-
-
-class ThrottledException(RetriableException):
-    pass
-
-
-class ShopUnavailableException(ShopifyClientError):
-    pass
-
-
-class InternalServerErrorException(RetriableException):
-    pass
-
-
-class TokenExpiredException(ShopifyClientError):
-    pass
-
-
-class TokenGrantRejected(TokenExpiredException):
-    """Shopify's token endpoint refused the grant, so the store has to authorize the app again."""
+class TokenGrantError(ResponseError):
+    """Shopify refused to issue a token."""
 
     def __init__(
         self,
         message: str,
         *,
-        status_code: int | None = None,
+        status_code: int,
+        body: str = "",
         error_code: str | None = None,
         error_description: str | None = None,
     ) -> None:
-        super().__init__(message)
-        self.status_code = status_code
+        super().__init__(message, status_code=status_code, body=body)
         self.error_code = error_code
         self.error_description = error_description
 
+    @property
+    def needs_authorization(self) -> bool:
+        """Whether a refresh token is spent for good, so the store has to authorize the app again.
 
-class ForbiddenException(ShopifyClientError):
-    pass
+        When this is False, keep the stored tokens: a wrong client secret is refused too, for every store.
+        """
+        return self.error_code in ("invalid_request", "invalid_grant") and (
+            "requires an active refresh_token" in (self.error_description or "")
+        )
 
 
-class MissingScopeError(ShopifyClientError):
-    """Raised when the store's OAuth token lacks a scope required by the call.
+class QueryError(ShopifyClientError):
+    """Shopify answered with GraphQL errors.
 
-    For example, `run_shopifyql` requires `read_reports`; if the store has an
-    older token, Shopify returns an ACCESS_DENIED extension code and we raise
-    this so callers can prompt the merchant to reconnect with the new scope.
+    ``errors`` is what it reported, and ``data`` is whatever it returned alongside them.
     """
 
-    def __init__(self, required_scope: str, message: str | None = None) -> None:
-        self.required_scope = required_scope
-        super().__init__(message or f"Missing required Shopify scope: {required_scope}")
-
-
-class ShopifyQLUnavailableError(ShopifyClientError):
-    """Raised when Shopify denies a ShopifyQL call for an app-level reason the
-    merchant cannot fix (e.g. the app is not approved for Level 2 protected
-    customer data access).
-
-    This is distinct from ``MissingScopeError``: prompting the merchant to
-    reinstall does nothing here — approval is granted via Shopify Partners.
-    """
-
-    def __init__(self, message: str) -> None:
+    def __init__(self, message: str, *, errors: list[dict[str, Any]], data: dict[str, Any] | None = None) -> None:
         super().__init__(message)
+        self.errors = errors
+        self.data = data
+
+    @property
+    def codes(self) -> set[str]:
+        return {code for error in self.errors if (code := (error.get("extensions") or {}).get("code"))}
 
 
-class ShopifyTimeoutException(RetriableException):
-    pass
+class AccessDeniedError(QueryError):
+    """The app may not read or change something, because of a missing scope or an approval it doesn't have."""
+
+    @property
+    def required_access(self) -> list[str]:
+        """What Shopify says is needed, in its own words."""
+        found = [(error.get("extensions") or {}).get("requiredAccess") for error in self.errors]
+        return [access for access in found if access]
 
 
-class InvalidRequest(ShopifyClientError):
-    """
-    Exception raised for invalid requests (e.g. OAuth param validation).
-    """
+class UserError(ShopifyClientError):
+    """A mutation was refused. ``user_errors`` is what it returned."""
 
-    pass
-
-
-class MetafieldUserError(UserError):
-    """Raised when a ``metafieldsSet`` mutation returns userErrors."""
-
-
-class ReorderOutcomeUnknownError(ShopifyClientError):
-    """Shopify may have accepted the reorder before the failure. Its moves are positional,
-    so resubmitting them while the first Job may still run can corrupt the order."""
-
-
-class CollectionReorderUserError(UserError):
-    """
-    Exception raised for Shopify collectionReorderProducts user errors.
-    """
-
-    def __init__(self, code: str | None, user_errors: list[dict[str, Any]]) -> None:
-        self.code = code
+    def __init__(self, message: str, *, user_errors: list[dict[str, Any]]) -> None:
+        super().__init__(message)
         self.user_errors = user_errors
-        super().__init__(f"collectionReorderProducts user error: code={code}, errors={user_errors}")
+
+    @property
+    def codes(self) -> set[str]:
+        """The errors' codes, where the mutation has them."""
+        return {error["code"] for error in self.user_errors if error.get("code")}
+
+
+class RetryableError(ShopifyClientError):
+    """Something temporary. The client has already retried by the time you see this."""
+
+    retry_after: float | None = None
+
+
+class ThrottledError(RetryableError):
+    """The app has used up its rate limit on this shop. ``retry_after`` is how many seconds to wait, if known."""
+
+    def __init__(self, message: str, *, retry_after: float | None = None) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+class ServerError(RetryableError):
+    """Shopify failed or timed out."""
+
+
+class OutcomeUnknownError(ShopifyClientError):
+    """The connection failed after a mutation was sent, so Shopify may or may not have run it.
+
+    Check before sending it again, or pass ``idempotent=True`` when running it twice does no harm.
+    """
+
+
+class BulkLimitError(ShopifyClientError):
+    """The app is already running as many bulk operations of this type on the shop as Shopify allows.
+
+    ``running_bulk_operations`` lists them.
+    """
+
+
+class BulkOperationError(ShopifyClientError):
+    """A bulk operation failed, was canceled or ran out of time. ``operation`` is its last known state."""
+
+    def __init__(self, message: str, *, operation: "BulkOperation | None" = None) -> None:
+        super().__init__(message)
+        self.operation = operation
+
+
+class InvalidRequestError(ShopifyClientError):
+    """A request or a token that claims to come from Shopify doesn't check out."""

@@ -9,8 +9,7 @@ import os
 
 import httpx
 
-from shopify_admin_client import ShopifyClient, ShopifyClientError
-from shopify_admin_client.types import ShopifyEntityCounts
+from shopify_admin_client import ShopifyClient, ShopifyClientError, ShopifyEntityCounts
 
 AT_ONCE = asyncio.Semaphore(10)
 

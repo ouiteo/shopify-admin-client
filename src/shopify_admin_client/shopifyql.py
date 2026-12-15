@@ -1,17 +1,7 @@
-"""Predefined ShopifyQL query string builders.
+"""Ready-made ShopifyQL queries, to pass to ``ShopifyClient.run_shopifyql``.
 
-These helpers return ready-to-use ShopifyQL strings that can be passed straight
-to ``ShopifyClient.run_shopifyql``. Each builder is a pure function that takes
-trusted integer/keyword arguments and returns a string — no client coupling, no
-state. See https://shopify.dev/docs/api/admin-graphql/latest/queries/shopifyqlQuery
-for the underlying query language.
-
-Example:
-    >>> from shopify_admin_client import shopifyql
-    >>> await client.run_shopifyql(shopifyql.overview_query(days=30))
+They're returned as text with their arguments written in, so don't pass anything a user typed.
 """
-
-from __future__ import annotations
 
 ALLOWED_TOP_PRODUCTS_ORDER_BY: frozenset[str] = frozenset({"total_sales", "ordered_items_quantity", "orders_count"})
 

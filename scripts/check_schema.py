@@ -21,32 +21,24 @@ from graphql import (
     visit,
 )
 
-from shopify_admin_client import SHOPIFY_ADMIN_API_VERSION, Operation, Query, queries
+from shopify_admin_client import SHOPIFY_ADMIN_API_VERSION, queries
 from shopify_admin_client.types import ShopifyEntityCounts, ShopifyWebhookTopic
 
 URL = f"https://shopify.dev/admin-graphql-direct-proxy/{SHOPIFY_ADMIN_API_VERSION}"
 
 # Something valid for each required argument.
-SAMPLES: dict[str, Any] = {
-    "entity": "products",
-    "fields": ["id"],
-    "limit": 5,
-    "name": "publishablePublish",
-    "query": queries.tags_add_mutation(),
-    "staged_upload_path": "tmp/rows.jsonl",
-    "sub_query": Query(name="products", fields=["id"]),
-}
+SAMPLES: dict[str, Any] = {"entity": "products", "fields": ["id"], "search": True}
 
 
 def operations() -> list[tuple[str, str]]:
     found = []
     for name, build in inspect.getmembers(queries, inspect.isfunction):
-        if build.__module__ != queries.__name__ or name == "entity_count_query":
+        if build.__module__ != queries.__name__ or name.startswith("_") or name == "count":
             continue
         required = [p.name for p in inspect.signature(build).parameters.values() if p.default is p.empty]
         built = build(**{argument: SAMPLES[argument] for argument in required})
-        found.append((name, built.render() if isinstance(built, Operation) else f"{{ {built.render()} }}"))
-    return found + [(count, queries.entity_count_query(count).render()) for count in ShopifyEntityCounts]
+        found.append((name, built.render()))
+    return found + [(count, queries.count(count).render()) for count in ShopifyEntityCounts]
 
 
 class Deprecations(Visitor):
