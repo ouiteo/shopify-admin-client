@@ -1,0 +1,15 @@
+{
+  "data": {
+    "metafieldsSet": {
+      "metafields": [
+        {
+          "namespace": "my_app",
+          "key": "test_key",
+          "value": "test_value",
+          "type": "single_line_text_field"
+        }
+      ],
+      "userErrors": []
+    }
+  }
+}

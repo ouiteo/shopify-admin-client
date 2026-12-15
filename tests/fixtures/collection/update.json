@@ -1,0 +1,14 @@
+{
+    "data": {
+        "collectionUpdate": {
+            "collection": {
+                "id": "gid://shopify/Collection/5001",
+                "title": "Updated Collection",
+                "handle": "updated-collection",
+                "sortOrder": "MANUAL",
+                "templateSuffix": ""
+            },
+            "userErrors": []
+        }
+    }
+}

@@ -1,0 +1,27 @@
+name: Publish to PyPI
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    # PyPI trusts this workflow in this environment, so there is no token to keep.
+    environment:
+      name: pypi
+      url: https://pypi.org/project/shopify-admin-client/
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          # A release shouldn't be built from anything another workflow could have cached.
+          enable-cache: false
+      - run: make version VERSION="${GITHUB_REF_NAME#v}"
+      - run: make build
+      - run: uv publish --trusted-publishing always

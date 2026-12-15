@@ -1,0 +1,27 @@
+{
+    "data": {
+        "appInstallation": {
+            "activeSubscriptions": [
+                {
+                    "id": "gid://shopify/AppSubscription/1234567890",
+                    "status": "ACTIVE",
+                    "name": "BRONZE",
+                    "test": false,
+                    "lineItems": [
+                        {
+                            "id": "gid://shopify/AppSubscriptionLineItem/1234567890",
+                            "plan": {
+                                "pricingDetails": {
+                                    "price": {
+                                        "amount": "100.00"
+                                    },
+                                    "interval": "EVERY_30_DAYS"
+                                }
+                            }
+                        }
+                    ]
+                }
+            ]
+        }
+    }
+}

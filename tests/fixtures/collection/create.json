@@ -1,0 +1,11 @@
+{
+    "data": {
+        "collectionCreate": {
+            "collection": {
+                "id": "gid://shopify/Collection/999",
+                "title": "New Custom Collection"
+            },
+            "userErrors": []
+        }
+    }
+}

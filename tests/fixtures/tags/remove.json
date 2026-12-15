@@ -1,0 +1,10 @@
+{
+  "data": {
+    "tagsRemove": {
+      "node": {
+        "id": "gid://shopify/Product/123"
+      },
+      "userErrors": []
+    }
+  }
+}

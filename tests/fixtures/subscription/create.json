@@ -1,0 +1,11 @@
+{
+    "data": {
+        "appSubscriptionCreate": {
+            "userErrors": [],
+            "appSubscription": {
+                "id": "gid://shopify/AppSubscription/1234567890"
+            },
+            "confirmationUrl": "https://fake-store.myshopify.com/return"
+        }
+    }
+}

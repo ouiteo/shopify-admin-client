@@ -1,0 +1,13 @@
+{
+  "data": {
+    "tagsAdd": {
+      "node": null,
+      "userErrors": [
+        {
+          "field": ["id"],
+          "message": "Product not found"
+        }
+      ]
+    }
+  }
+}

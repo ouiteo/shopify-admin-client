@@ -1,0 +1,11 @@
+{
+    "data": {
+        "appSubscriptionCancel": {
+            "userErrors": [],
+            "appSubscription": {
+                "id": "gid://shopify/AppSubscription/1234567890",
+                "status": "CANCELLED"
+            }
+        }
+    }
+}

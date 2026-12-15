@@ -1,0 +1,15 @@
+{
+    "data": {
+        "appInstallation": {
+            "accessScopes": [
+                {
+                    "handle": "read_products"
+                },
+                {
+                    "handle": "write_products"
+                }
+            ],
+            "userErrors": []
+        }
+    }
+}
