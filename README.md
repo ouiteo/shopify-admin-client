@@ -32,7 +32,16 @@ asyncio.run(main())
 
 It needs Python 3.11 or later, and is fully typed. [Getting a token](#tokens) is covered below.
 
-**Why this one?** Shopify's own [ShopifyAPI](https://github.com/Shopify/shopify_python_api) package is archived, and was never async. This one covers what its replacement has to get right in production: mutations that mustn't run twice, rate limits, bulk results that need putting back together, and tokens that expire.
+## Why this package
+
+It's for reading and changing a shop's data from Python, and it's only about the Admin GraphQL API. Shopify's own packages do different jobs:
+
+- **[shopifyapp](https://pypi.org/project/shopifyapp/)** is the one Shopify maintains, and is about being a Shopify app. It verifies requests from the admin, extensions, webhooks, Flow and app proxies, and exchanges and refreshes tokens. For the Admin API it has one function, sync or async, which sends a query string and returns the result. Building queries, paging, bulk operations, `userErrors` and query cost limits are left to you.
+- **[ShopifyAPI](https://github.com/Shopify/shopify_python_api)**, which shopifyapp replaces, is archived. It was built mainly around the older REST API, and was never async.
+
+This one covers what comes after you have a token: queries made from fields, mutations that mustn't run twice, rate limits, bulk results that need putting back together, and tokens that expire mid-job. That suits standalone apps, background workers, data pipelines and scripts best, and it has the [OAuth flow](#tokens) that apps outside the admin need to install, which shopifyapp doesn't.
+
+It works for embedded apps too, by itself or alongside shopifyapp: let that verify the request and get the token, then pass the token to `ShopifyClient`.
 
 ## Queries you can extend
 
