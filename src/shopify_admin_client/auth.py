@@ -15,7 +15,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, Self
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode
 
 import httpx
 
@@ -268,8 +268,8 @@ def _verify_query(params: Mapping[str, str], client_secret: str, required: tuple
 def verify_session_token(token: str, client_id: str, client_secret: str, *, leeway: float = 10) -> SessionToken:
     """Check the session token App Bridge sends with each request from an embedded app.
 
-    Raises ``InvalidRequestError`` unless Shopify signed it for this app and it's still valid. Answer that with a
-    401. ``leeway`` is how many seconds the clocks may differ by.
+    Raises ``InvalidRequestError`` unless Shopify signed it for this app, the store's admin issued it and it's still
+    valid. Answer that with a 401. ``leeway`` is how many seconds the clocks may differ by.
     """
     try:
         header, payload, signature = token.split(".")
@@ -281,19 +281,20 @@ def verify_session_token(token: str, client_id: str, client_secret: str, *, leew
         ):
             raise InvalidRequestError("Invalid session token signature")
         claims: dict[str, Any] = json.loads(_decode(payload))
-        shop = str(urlsplit(claims["dest"]).hostname)
-        issuer, audience = urlsplit(claims["iss"]).hostname, claims["aud"]
+        destination, issuer, audience = claims["dest"], claims["iss"], claims["aud"]
         not_before, expires = float(claims["nbf"]), float(claims["exp"])
         user_id = str(claims["sub"])
     except (ValueError, KeyError, TypeError, AttributeError):
         raise InvalidRequestError("Malformed session token") from None
     if audience != client_id:
         raise InvalidRequestError("The session token is for another app")
-    if issuer != shop:
-        raise InvalidRequestError("The session token's issuer isn't its shop")
+    # Checkout and customer account extensions get tokens signed with the same secret, so a matching host isn't enough.
+    shop = normalize_shop_domain(str(destination).removeprefix("https://"))
+    if destination != f"https://{shop}" or issuer != f"https://{shop}/admin":
+        raise InvalidRequestError("The session token's issuer isn't its shop's admin")
     if not not_before - leeway <= time.time() < expires + leeway:
         raise InvalidRequestError("The session token has expired, or isn't valid yet")
-    return SessionToken(normalize_shop_domain(shop), user_id, datetime.fromtimestamp(expires, UTC), claims)
+    return SessionToken(shop, user_id, datetime.fromtimestamp(expires, UTC), claims)
 
 
 def _decode(part: str) -> bytes:
